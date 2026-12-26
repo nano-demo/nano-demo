@@ -2,6 +2,8 @@
 //   TITLES.name = { frag, channel0? }
 // `frag` defines mainImage(out vec4, in vec2) and may use iTime, iResolution, iMouse, iChannel0.
 // `channel0` is optional RGBA8 texture data: { width, height, data }.
+// `setup(canvas)` is optional, for interaction. It returns update(iTime), called every frame,
+// which returns uniforms as { name: [components, flatArray] }; declare them in `frag`.
 // Optional `still` is the iTime shown to visitors who prefer reduced motion.
 // Append ?title=name to the URL to force a specific title.
 window.TITLES = {};
@@ -63,15 +65,19 @@ window.startTitle = function (canvas) {
     mouse[1] = 1 - (e.clientY - r.top) / r.height;
   });
 
+  const update = title.setup ? title.setup(canvas) : () => ({});
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   const start = performance.now();
   const frame = (now) => {
-    const w = Math.round(canvas.clientWidth * devicePixelRatio);
-    const h = Math.round(canvas.clientHeight * devicePixelRatio);
+    const dpr = Math.min(devicePixelRatio, 2);
+    const w = Math.round(canvas.clientWidth * dpr);
+    const h = Math.round(canvas.clientHeight * dpr);
+    const t = still.matches ? (title.still || 0) : Math.max(0, now - start) / 1000;
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     gl.viewport(0, 0, w, h);
     gl.uniform3f(uRes, w, h, 1);
-    gl.uniform1f(uTime, still.matches ? (title.still || 0) : Math.max(0, now - start) / 1000);
+    gl.uniform1f(uTime, t);
+    for (const [n, [size, values]] of Object.entries(update(t))) gl[`uniform${size}fv`](loc(n), values);
     gl.uniform4f(uMouse, mouse[0] * w, mouse[1] * h, 0, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     requestAnimationFrame(frame);

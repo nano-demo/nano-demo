@@ -19,7 +19,7 @@
     M: "1,1,3,7 2,2,3,7 3,3,1,7 4,2,1,5 5,1,1,5",
   };
 
-  // Texel = (minute angle, hour angle) in 45 degree steps, clockwise from 12.
+  // Target (minute angle, hour angle) of each clock in 45 degree steps, clockwise from 12.
   // Clocks outside the letters rest at 12 and 3, which forms a grid.
   const data = new Uint8Array(COLS * ROWS * 4);
   for (let i = 0; i < data.length; i += 4) data.set([0, 2, 0, 255], i);
@@ -51,6 +51,82 @@
     x0 += width + GAP;
   }
 
+  // Hands follow a schedule on which each makes a whole number of clockwise turns per
+  // cycle, so all of them meet at their targets. While the pointer is pressed it acts
+  // as a magnet: hands near it are pulled to their targets and held there, and those
+  // further out only lag or slip. Released hands run clockwise to rejoin the schedule.
+  const setup = (canvas) => {
+    const TAU = 2 * Math.PI, n = COLS * ROWS;
+    const angles = new Float32Array(n * 4);
+    const hands = [];
+    let seed = 7;
+    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    for (let i = 0; i < n; i++) {
+      const a = random(), b = random();
+      for (const k of [0, 1])
+        hands.push({ out: i * 4 + k, x: (i % COLS) + 0.5, y: Math.floor(i / COLS) + 0.5, k, a, b, target: (data[i * 4 + k] * TAU) / 8, angle: 0, free: true });
+    }
+
+    let magnet = { x: 0, y: 0 }, pressed = false, power = 0;
+    const locate = (e) => {
+      const r = canvas.getBoundingClientRect();
+      const cell = Math.min(r.width / (COLS + 0.3), r.height / (ROWS + 0.3));
+      magnet = { x: (e.clientX - r.left - r.width / 2) / cell + COLS / 2, y: (e.clientY - r.top - r.height / 2) / cell + ROWS / 2 };
+    };
+    const press = (on) => { pressed = on; canvas.style.cursor = on ? "grabbing" : "grab"; };
+    press(false);
+    canvas.style.touchAction = "none";
+    canvas.addEventListener("pointerdown", (e) => { locate(e); press(true); canvas.setPointerCapture(e.pointerId); e.preventDefault(); });
+    canvas.addEventListener("pointermove", (e) => { if (pressed) locate(e); });
+    canvas.addEventListener("pointerup", () => press(false));
+    canvas.addEventListener("pointercancel", () => press(false));
+
+    // The cycle starts mid-spin so that the text forms soon after loading.
+    let cycle = 0.7, last = 0, before = null;
+    const wrap = (a, low) => a - TAU * Math.floor((a - low) / TAU);   // into [low, low + TAU)
+
+    return (t, p) => {
+      const elapsed = t - last;
+      last = t;
+      cycle = (cycle + elapsed / (p.SPIN + p.DWELL)) % 1;
+      const hold = p.DWELL / (p.SPIN + p.DWELL);
+      const u = Math.min(1, Math.max(0, (cycle - hold) / (1 - hold)));
+      const phase = u * u * (3 - 2 * u);
+      const advance = before === null ? 0 : wrap((phase - before) * TAU, 0) / TAU;
+      before = phase;
+
+      const dt = Math.min(elapsed, 0.1), steps = Math.max(1, Math.ceil(dt / 0.02)), h = dt / steps;
+      power += ((pressed ? 1 : 0) - power) * (1 - Math.exp(-dt / 0.08));
+
+      for (const hand of hands) {
+        const hourTurns = 1 + Math.floor(p.HOUR_TURNS * hand.a);
+        const turns = hand.k ? hourTurns : hourTurns + 1 + Math.floor(p.EXTRA_TURNS * hand.b);
+        const scheduled = hand.target + TAU * turns * phase;
+        const d2 = ((hand.x - magnet.x) ** 2 + (hand.y - magnet.y) ** 2) / p.MAGNET_RADIUS ** 2;
+        const pull = power * Math.exp(-d2);
+        if (pull > 1e-3) hand.free = false;
+        else if (!hand.free) {
+          // Rejoin only from behind, so that the last step is clockwise too.
+          const gap = wrap(scheduled - hand.angle, -Math.PI / 2);
+          hand.free = gap > -1e-4 && gap < TAU * turns * advance + 1e-3;
+        }
+        if (hand.free) {
+          hand.angle = scheduled;
+        } else {
+          for (let i = 0; i < steps; i++) {
+            // Behind schedule: catch up. Up to a quarter turn ahead: wait for it.
+            const behind = wrap(scheduled - hand.angle, -Math.PI / 2);
+            const drive = Math.max(0, (TAU * turns * advance) / dt + p.RETURN * behind);
+            const off = wrap(hand.target - hand.angle, -Math.PI);
+            hand.angle += h * ((1 - pull) * (dt > 0 ? drive : 0) + pull * p.MAGNET_PULL * Math.max(-1, Math.min(1, off)));
+          }
+        }
+        angles[hand.out] = hand.angle = wrap(hand.angle, 0);
+      }
+      return { iChannel0: angles };
+    };
+  };
+
   TITLES.clocks = {
     label: "Clocks",
     params: {
@@ -62,29 +138,16 @@
       HOUR: ["Hour hand length", 0.42, 0.1, 1, 0.01],
       MINUTE_WIDTH: ["Minute hand width", 0.05, 0.01, 0.2, 0.005],
       HOUR_WIDTH: ["Hour hand width", 0.07, 0.01, 0.2, 0.005],
+      MAGNET_RADIUS: ["Magnet radius", 8, 1, 30, 0.5],
+      MAGNET_PULL: ["Magnet strength", 12, 1, 40, 0.5],
+      RETURN: ["Return speed", 2, 0.2, 10, 0.1],
       FACE: ["Clock face darkness", 0.12, 0, 1, 0.01],
     },
-    // Position in the cycle. It starts mid-spin so that the text forms soon after loading.
-    setup: () => {
-      let cycle = 0.7, last = 0;
-      return (t, p) => {
-        cycle = (cycle + (t - last) / (p.SPIN + p.DWELL)) % 1;
-        last = t;
-        return { uCycle: [1, [cycle]] };
-      };
-    },
-    channel0: { width: COLS, height: ROWS, data },
+    setup,
+    channel0: { width: COLS, height: ROWS, data: new Float32Array(COLS * ROWS * 4) },
     still: 6,
     frag: `
 const vec2 GRID = vec2(${COLS}.0, ${ROWS}.0);
-uniform float uCycle;
-const float TAU = 6.2831853;
-
-float hash(vec2 p) {
-  vec3 q = fract(vec3(p.xyx) * 0.1031);
-  q += dot(q, q.yzx + 33.33);
-  return fract((q.x + q.y) * q.z);
-}
 
 // A minute hand and the hour hand it meets halfway together span one cell, so
 // the letters read as unbroken lines against the broken grid of resting clocks.
@@ -99,24 +162,18 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   vec2 g = (fragCoord - 0.5 * iResolution.xy) / cell + 0.5 * GRID;
   float px = 1.0 / cell;
 
-  float phase = smoothstep(DWELL / (SPIN + DWELL), 1.0, uCycle);
-
   float face = 1e3, hands = 1e3;
   for (int j = -1; j <= 1; j++)
   for (int i = -1; i <= 1; i++) {
     vec2 id = floor(g) + vec2(i, j);
     if (any(lessThan(id, vec2(0.0))) || any(greaterThanEqual(id, GRID))) continue;
     vec2 p = g - id - 0.5;
-    vec2 rest = texelFetch(iChannel0, ivec2(id.x, GRID.y - 1.0 - id.y), 0).xy * 255.0 / 8.0;
-
-    // Whole turns per cycle bring every hand back on target at the same moment.
-    // They are positive, hence clockwise, and the minute hand is always faster.
-    float hourTurns = 1.0 + floor(HOUR_TURNS * hash(id));
-    float minuteTurns = hourTurns + 1.0 + floor(EXTRA_TURNS * hash(id + 71.7));
+    // Hand angles in radians, clockwise from 12.
+    vec2 angle = texelFetch(iChannel0, ivec2(id.x, GRID.y - 1.0 - id.y), 0).xy;
 
     face = min(face, abs(length(p) - 0.46) - 0.5 * px);
-    hands = min(hands, hand(p, TAU * (rest.x + phase * minuteTurns), MINUTE, max(MINUTE_WIDTH, 0.6 * px)));
-    hands = min(hands, hand(p, TAU * (rest.y + phase * hourTurns), HOUR, max(HOUR_WIDTH, 0.7 * px)));
+    hands = min(hands, hand(p, angle.x, MINUTE, max(MINUTE_WIDTH, 0.6 * px)));
+    hands = min(hands, hand(p, angle.y, HOUR, max(HOUR_WIDTH, 0.7 * px)));
   }
 
   vec3 col = vec3(1.0);

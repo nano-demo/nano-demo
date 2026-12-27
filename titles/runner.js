@@ -1,11 +1,12 @@
 // Shadertoy-style title runner. Each titles/*.js file adds an entry to TITLES:
 //   TITLES.name = { label, frag, channel0? }
 // `frag` defines mainImage(out vec4, in vec2) and may use iTime, iResolution, iMouse, iChannel0.
-// `channel0` is optional RGBA8 texture data: { width, height, data }.
+// `channel0` is optional RGBA texture data: { width, height, data }, as bytes or as floats.
 // `params` is optional: { NAME: [label, default, min, max, step] }. Each one is a float uniform
 // that `frag` can use by name, and gets a slider when the page is opened with ?tune.
 // `setup(canvas)` is optional, for interaction. It returns update(iTime, params), called every frame,
 // which returns uniforms as { name: [components, flatArray] }; declare them in `frag`.
+// It may also return iChannel0, a Float32Array that replaces a float texture's contents.
 // Optional `still` is the iTime shown to visitors who prefer reduced motion.
 // The page opens on a random title, or on the one named by ?title=name in the URL.
 window.TITLES = {};
@@ -62,7 +63,8 @@ window.startTitle = function (canvas, name) {
   if (title.channel0) {
     const { width, height, data } = title.channel0;
     gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    const float = data instanceof Float32Array;
+    gl.texImage2D(gl.TEXTURE_2D, 0, float ? gl.RGBA32F : gl.RGBA8, width, height, 0, gl.RGBA, float ? gl.FLOAT : gl.UNSIGNED_BYTE, data);
     for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST);
     for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
   }
@@ -92,7 +94,9 @@ window.startTitle = function (canvas, name) {
     gl.uniform3f(uRes, w, h, 1);
     gl.uniform1f(uTime, t);
     for (const key in values) gl.uniform1f(loc(key), values[key]);
-    for (const [n, [size, array]] of Object.entries(update(t, values))) gl[`uniform${size}fv`](loc(n), array);
+    const { iChannel0, ...uniforms } = update(t, values);
+    if (iChannel0) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, title.channel0.width, title.channel0.height, gl.RGBA, gl.FLOAT, iChannel0);
+    for (const [n, [size, array]] of Object.entries(uniforms)) gl[`uniform${size}fv`](loc(n), array);
     gl.uniform4f(uMouse, mouse[0] * w, mouse[1] * h, 0, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     requestAnimationFrame(frame);

@@ -4,7 +4,7 @@ window.createTuner = function () {
 
   const style = document.createElement("style");
   style.textContent = `
-    #tuner { box-sizing: border-box; width: min(92vw, 1200px); margin: 1rem 0 2rem; padding: 1rem 0 0; border-top: 1px solid #ccc; text-align: left; font-size: 1rem; }
+    #tuner { box-sizing: border-box; width: min(92vw, 960px); margin: 1rem 0 2rem; padding: 1rem 0 0; border-top: 1px solid #ccc; text-align: left; font-size: 1rem; }
     #tuner div { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); gap: 0.25rem 2rem; }
     #tuner label { display: grid; grid-template-columns: 9.5rem minmax(0, 1fr) 4.5rem; gap: 0.6rem; align-items: center; min-height: 34px; }
     #tuner input { min-width: 0; margin: 0; font: inherit; accent-color: #000; }

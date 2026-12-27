@@ -1,22 +1,28 @@
-// A 64 x 8 wall of clocks. Each clock is a node on a letter outline: one hand
+// A 52 x 13 wall of clocks. Each clock is a node on a letter outline: one hand
 // points to the previous node, the other to the next, so the hands draw the text.
 (function () {
-  const COLS = 64, ROWS = 8, GAP = 2, MARGIN_X = 3, MARGIN_Y = 1;
+  const COLS = 52, ROWS = 13, GAP = 4;
 
   // Closed outlines as "x,y" corners, y down. Edges are horizontal, vertical or 45 degrees.
+  // The uprights are two clocks wide, the bars one.
   const GLYPHS = {
-    N: [6, "0,0 1,0 4,3 4,0 5,0 5,5 4,5 1,2 1,5 0,5"],
-    A: [5, "0,1 1,0 3,0 4,1 4,5 3,5 3,4 1,4 1,5 0,5", "1,1 3,1 3,3 1,3"],
-    O: [5, "0,1 1,0 3,0 4,1 4,4 3,5 1,5 0,4", "1,1 3,1 3,4 1,4"],
-    D: [5, "0,0 3,0 4,1 4,4 3,5 0,5", "1,1 3,1 3,4 1,4"],
-    E: [5, "0,0 4,0 4,1 1,1 1,2 3,2 3,3 1,3 1,4 4,4 4,5 0,5"],
-    M: [7, "0,0 1,0 3,2 5,0 6,0 6,5 5,5 5,2 3,4 1,2 1,5 0,5"],
+    N: [8, "0,0 2,0 5,3 5,0 7,0 7,5 5,5 2,2 2,5 0,5"],
+    A: [8, "0,1 1,0 6,0 7,1 7,5 5,5 5,4 2,4 2,5 0,5", "2,1 5,1 5,3 2,3"],
+    O: [8, "0,1 1,0 6,0 7,1 7,4 6,5 1,5 0,4", "2,1 5,1 5,4 2,4"],
+    D: [8, "0,0 6,0 7,1 7,4 6,5 0,5", "2,1 5,1 5,4 2,4"],
+    E: [8, "0,0 7,0 7,1 2,1 2,2 6,2 6,3 2,3 2,4 7,4 7,5 0,5"],
+    M: [9, "0,0 2,0 4,2 6,0 8,0 8,5 6,5 6,2 4,4 2,2 2,5 0,5"],
   };
 
-  // Clocks enclosed by a diagonal stroke, as "x,y,minute,hour": they follow the stroke.
+  // Clocks enclosed by a stroke follow it: "x,y,minute,hour", in 45 degree steps.
+  const upright = (x) => [1, 2, 3, 4].map((y) => `${x},${y},0,4`).join(" ");
   const FILL = {
-    N: "1,1,3,7 2,2,3,7 3,3,3,7 4,4,3,7",
-    M: "1,1,3,7 2,2,3,7 3,3,1,7 4,2,1,5 5,1,1,5",
+    N: `${upright(1)} ${upright(6)} 2,1,3,7 3,2,3,7 4,3,3,7 5,4,3,7`,
+    A: `${upright(1)} ${upright(6)}`,
+    O: `${upright(1)} ${upright(6)}`,
+    D: `${upright(1)} ${upright(6)}`,
+    E: upright(1),
+    M: `${upright(1)} ${upright(7)} 2,1,3,7 3,2,3,7 4,3,1,7 5,2,1,5 6,1,1,5`,
   };
 
   // Target (minute angle, hour angle) of each clock in 45 degree steps, clockwise from 12.
@@ -27,29 +33,31 @@
   const heading = (a, b) =>
     (Math.round(Math.atan2(b[0] - a[0], a[1] - b[1]) / (Math.PI / 4)) + 8) % 8;
 
-  let x0 = MARGIN_X;
-  for (const ch of "NANODEMO") {
-    const [width, ...outlines] = GLYPHS[ch];
-    for (const outline of outlines) {
-      const corners = outline.split(" ").map((p) => p.split(",").map(Number));
-      const nodes = [];
-      corners.forEach(([x, y], i) => {
-        const [u, v] = corners[(i + 1) % corners.length];
-        const n = Math.max(Math.abs(u - x), Math.abs(v - y));
-        for (let k = 0; k < n; k++) nodes.push([x + ((u - x) * k) / n, y + ((v - y) * k) / n]);
-      });
-      nodes.forEach((p, i) => {
-        const next = nodes[(i + 1) % nodes.length];
-        const prev = nodes[(i + nodes.length - 1) % nodes.length];
-        data.set([heading(p, next), heading(p, prev), 0, 255], ((p[1] + MARGIN_Y) * COLS + x0 + p[0]) * 4);
-      });
+  ["NANO", "DEMO"].forEach((line, row) => {
+    const y0 = row * 7;
+    const total = [...line].reduce((w, ch) => w + GLYPHS[ch][0], 0) + GAP * (line.length - 1);
+    let x0 = Math.floor((COLS - total) / 2);
+    const set = (x, y, minute, hour) => data.set([minute, hour, 0, 255], ((y + y0) * COLS + x0 + x) * 4);
+
+    for (const ch of line) {
+      const [width, ...outlines] = GLYPHS[ch];
+      for (const outline of outlines) {
+        const corners = outline.split(" ").map((p) => p.split(",").map(Number));
+        const nodes = [];
+        corners.forEach(([x, y], i) => {
+          const [u, v] = corners[(i + 1) % corners.length];
+          const n = Math.max(Math.abs(u - x), Math.abs(v - y));
+          for (let k = 0; k < n; k++) nodes.push([x + ((u - x) * k) / n, y + ((v - y) * k) / n]);
+        });
+        nodes.forEach((p, i) => {
+          const next = nodes[(i + 1) % nodes.length], prev = nodes[(i + nodes.length - 1) % nodes.length];
+          set(p[0], p[1], heading(p, next), heading(p, prev));
+        });
+      }
+      for (const f of FILL[ch].split(" ")) set(...f.split(",").map(Number));
+      x0 += width + GAP;
     }
-    for (const f of FILL[ch] ? FILL[ch].split(" ") : []) {
-      const [x, y, minute, hour] = f.split(",").map(Number);
-      data.set([minute, hour, 0, 255], ((y + MARGIN_Y) * COLS + x0 + x) * 4);
-    }
-    x0 += width + GAP;
-  }
+  });
 
   // Hands follow a schedule on which each makes a whole number of clockwise turns per
   // cycle, so all of them meet at their targets. A pressed pointer inverts the wall

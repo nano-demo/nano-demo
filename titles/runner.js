@@ -7,7 +7,8 @@
 // `setup(canvas)` is optional, for interaction. It returns update(iTime, params), called every frame,
 // which returns uniforms as { name: [components, flatArray] }; declare them in `frag`.
 // It may also return iChannel0, a Float32Array that replaces a float texture's contents.
-// Optional `still` is the iTime shown to visitors who prefer reduced motion.
+// Optional `still` is the iTime at which the title waits, paused, for visitors who prefer
+// reduced motion.
 // The page opens on a random title, or on the one named by ?title=name in the URL.
 window.TITLES = {};
 
@@ -20,8 +21,9 @@ window.titleValues = function (title) {
   return title.values;
 };
 
-// Runs a title on a fresh canvas. Returns a function that stops it, or null without WebGL2.
-window.startTitle = function (canvas, name) {
+// Runs a title on a fresh canvas, with time from clock(now) in seconds. Returns a function
+// that stops it, or null without WebGL2.
+window.startTitle = function (canvas, name, clock) {
   const title = TITLES[name];
   const values = titleValues(title);
 
@@ -80,15 +82,13 @@ window.startTitle = function (canvas, name) {
   });
 
   const update = title.setup ? title.setup(canvas) : () => ({});
-  const still = matchMedia("(prefers-reduced-motion: reduce)");
-  const start = performance.now();
   let running = true;
   const frame = (now) => {
     if (!running) return;
     const dpr = Math.min(devicePixelRatio, 2);
     const w = Math.round(canvas.clientWidth * dpr);
     const h = Math.round(canvas.clientHeight * dpr);
-    const t = still.matches ? (title.still || 0) : Math.max(0, now - start) / 1000;
+    const t = clock(now);
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     gl.viewport(0, 0, w, h);
     gl.uniform3f(uRes, w, h, 1);
@@ -108,20 +108,53 @@ window.startTitle = function (canvas, name) {
   };
 };
 
-// Fills `heading` with a title and `nav` with one dot per title to switch between them.
-window.initTitles = function (heading, nav) {
+// Fills `heading` with a title, `nav` with one dot per title to switch between them, and
+// `controls` with play/pause and reset buttons.
+window.initTitles = function (heading, nav, controls) {
   const names = Object.keys(TITLES);
   const tuner = window.createTuner && createTuner();
-  let stop = null;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let stop = null, current = null, paused = false, time = 0, last = null;
+
+  // Title time runs only while playing.
+  const clock = (now) => {
+    if (!paused && last !== null) time += Math.max(0, now - last) / 1000;
+    last = now;
+    return time;
+  };
+  const ICONS = {
+    Pause: '<path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/>',
+    Play: '<path d="M8 4.8v14.4L19.5 12z"/>',
+    Reset: '<path d="M12 5a7 7 0 1 1-6.6 4.7" fill="none" stroke="#000" stroke-width="2.2"/><path d="M12.6 1.2v7.6L7.4 5z"/>',
+  };
+  const button = (action) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.addEventListener("click", action);
+    controls.append(b);
+    return b;
+  };
+  const label = (b, name) => {
+    b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+    b.title = name;
+    b.setAttribute("aria-label", name);
+  };
+  const setPaused = (on) => { paused = on; label(toggle, on ? "Play" : "Pause"); };
+  const toggle = button(() => setPaused(!paused));
+  label(button(() => { show(current); setPaused(false); }), "Reset");
 
   const show = (name) => {
     if (stop) stop();
+    current = name;
+    time = reduced ? TITLES[name].still || 0 : 0;
+    last = null;
+    setPaused(reduced);
     const canvas = document.createElement("canvas");
     canvas.setAttribute("role", "img");
     canvas.setAttribute("aria-label", heading.dataset.text);
     heading.replaceChildren(canvas);
-    stop = startTitle(canvas, name);
-    if (!stop) { heading.textContent = heading.dataset.text; nav.hidden = true; return; }
+    stop = startTitle(canvas, name, clock);
+    if (!stop) { heading.textContent = heading.dataset.text; nav.hidden = controls.hidden = true; return; }
     for (const dot of nav.children) dot.setAttribute("aria-pressed", dot.dataset.name === name);
     if (tuner) tuner(TITLES[name], name);
   };

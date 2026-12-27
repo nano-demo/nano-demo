@@ -1,56 +1,42 @@
 // Upright walls, infinitely thin by default, trace NANODEMO on a white floor, seen from above. A red, a green
-// and a blue light hang over them and can be dragged. Units: the box is 8 x 1.
+// and a blue light hang over them and can be dragged. Units: the box is 8 x 2.
 (function () {
-  const arc = (cx, rx, from, to, n) =>
-    Array.from({ length: n + 1 }, (_, i) => {
-      const a = ((from + ((to - from) * i) / n) * Math.PI) / 180;
-      return [cx + rx * Math.cos(a), 0.5 + 0.5 * Math.sin(a)];
-    });
-
-  // [width, ...centre lines], y up, letter height 1.
-  const GLYPHS = {
-    N: [0.7, [[0, 0], [0, 1], [0.7, 0], [0.7, 1]]],
-    A: [0.8, [[0, 0], [0.4, 1], [0.8, 0]], [[0.132, 0.33], [0.668, 0.33]]],
-    O: [0.8, arc(0.4, 0.4, 0, 360, 36)],
-    D: [0.72, [[0.3, 0], [0, 0], [0, 1], [0.3, 1]], arc(0.3, 0.42, 90, -90, 18)],
-    E: [0.56, [[0.56, 0], [0, 0], [0, 1], [0.56, 1]], [[0, 0.5], [0.48, 0.5]]],
-    M: [0.9, [[0, 0], [0, 1], [0.45, 0.15], [0.9, 1], [0.9, 0]]],
-  };
-
-  const word = [..."NANODEMO"].map((c) => GLYPHS[c]);
+  const LINES = ["NANO", "DEMO"].map((line) => [...line].map((c) => LETTERS[c]));
   const build = (p) => {
-    const total = word.reduce((w, g) => w + g[0] * p.STRETCH, 0) + p.GAP * (word.length - 1);
     const segments = [];
-    let x0 = -total / 2;
-    for (const [width, ...lines] of word) {
-      const place = ([x, y]) => [
-        (x0 + x * p.STRETCH + p.SLANT * (y - 0.5)) * p.LETTER,
-        (y - 0.5 + p.RISE * (x - width / 2) * p.STRETCH) * p.LETTER,
-      ];
-      for (const line of lines)
-        for (let i = 1; i < line.length; i++) segments.push(...place(line[i - 1]), ...place(line[i]));
-      x0 += width * p.STRETCH + p.GAP;
-    }
+    LINES.forEach((line, row) => {
+      const y0 = (0.5 - row) * p.LEADING;
+      let x0 = -(line.reduce((w, g) => w + g[0] * p.STRETCH, 0) + p.GAP * (line.length - 1)) / 2;
+      for (const [width, ...strokes] of line) {
+        const place = ([x, y]) => [
+          (x0 + x * p.STRETCH + p.SLANT * (y - 0.5)) * p.LETTER,
+          (y - 0.5 + p.RISE * (x - width / 2) * p.STRETCH) * p.LETTER + y0,
+        ];
+        for (const s of strokes)
+          for (let i = 1; i < s.length; i++) segments.push(...place(s[i - 1]), ...place(s[i]));
+        x0 += width * p.STRETCH + p.GAP;
+      }
+    });
     return segments;
   };
-  const count = word.reduce((n, g) => n + g.slice(1).reduce((m, line) => m + line.length - 1, 0), 0);
+  const count = LINES.flat().reduce((n, g) => n + g.slice(1).reduce((m, s) => m + s.length - 1, 0), 0);
 
   // The lights drift slowly and bounce off the edges of the box. A held light stays
   // with the pointer. It can be thrown, and then slows down to its drift speed; let go
   // at rest, it carries on in its old direction.
   const setup = (canvas) => {
-    const X = 3.91, Y = 0.41;
+    const X = 3.91, Y = 0.91;
     const lights = [
-      { px: 3.86, py: 0.34, vx: -0.15, vy: -0.052 },
-      { px: 3.86, py: 0, vx: -0.11, vy: 0.061 },
-      { px: 3.86, py: -0.34, vx: -0.13, vy: 0.044 },
+      { px: 3.8, py: 0.62, vx: -0.15, vy: -0.082 },
+      { px: 3.8, py: 0, vx: -0.11, vy: 0.093 },
+      { px: 3.8, py: -0.62, vx: -0.13, vy: 0.071 },
     ].map((l) => ({ ...l, driftX: Math.abs(l.vx), driftY: Math.abs(l.vy), size: 1 }));
     let trail = [], thrown = null;
     let pointer = null, held = null, dx = 0, dy = 0, last = 0;
 
     const locate = (e) => {
       const r = canvas.getBoundingClientRect();
-      return { x: ((e.clientX - r.left) / r.width - 0.5) * 8, y: 0.5 - (e.clientY - r.top) / r.height, reach: Math.max(0.16, (24 * 8) / r.width) };
+      return { x: ((e.clientX - r.left) / r.width - 0.5) * 8, y: 1 - (2 * (e.clientY - r.top)) / r.height, reach: Math.max(0.16, (24 * 8) / r.width) };
     };
     const pick = (p) => {
       if (!p) return null;
@@ -145,11 +131,12 @@
       THROW_TIME: ["Throw slowdown (s)", 1.2, 0.1, 10, 0.1],
       DOT: ["Dot size", 1, 0.4, 2, 0.05],
       CAMERA: ["Camera height", 9, 2, 40, 0.5],
-      LETTER: ["Letter size", 0.58, 0.3, 0.8, 0.01],
-      STRETCH: ["Letter width", 1.2, 0.6, 1.6, 0.02],
-      GAP: ["Letter spacing", 0.62, 0.1, 1.2, 0.02],
+      LETTER: ["Letter size", 0.68, 0.3, 1, 0.01],
+      LEADING: ["Line spacing", 0.92, 0.5, 1.3, 0.01],
+      STRETCH: ["Letter width", 1.6, 0.6, 2.4, 0.02],
+      GAP: ["Letter spacing", 1, 0.1, 2, 0.02],
       SLANT: ["Italic slant", 0.2, -0.6, 0.6, 0.02],
-      RISE: ["Bar tilt", 0.2, -0.6, 0.6, 0.02],
+      RISE: ["Bar tilt", 0.14, -0.6, 0.6, 0.02],
     },
     setup,
     frag: `
@@ -321,7 +308,7 @@ vec3 point(vec3 col, vec2 q, vec3 hue, float w) {
 }
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
-  float px = 1.0 / iResolution.y;
+  float px = 2.0 / iResolution.y;
   vec2 s = (fragCoord - 0.5 * iResolution.xy) * px;
   float dither = fract(52.9829189 * fract(dot(floor(fragCoord), vec2(0.06711056, 0.00583715))));
 

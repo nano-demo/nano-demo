@@ -5,7 +5,7 @@
   const STRETCH = 1.2;        // horizontal stretch of the letters
   const GAP = 0.62;           // letter spacing, relative to letter height
   const CAMERA = 9;           // camera height
-  const LIGHT = 1.4;          // light height
+  const LIGHT = 3.4;          // light height
 
   const arc = (cx, rx, from, to, n) =>
     Array.from({ length: n + 1 }, (_, i) => {
@@ -79,13 +79,13 @@
     frag: `
 const int COUNT = ${segments.length / 4};
 uniform vec4 uSegments[COUNT];
-uniform vec2 uLights[3];           // on-screen positions
+uniform vec2 uLights[3];           // plan positions, drawn where they are
 
 const float CAMERA = ${CAMERA.toFixed(2)};
 const float LIGHT = ${LIGHT.toFixed(2)};
 const float WALL = 0.09;           // wall height
 const float SOFT = 0.07;           // light radius
-const float REACH = 3.6;           // distance at which a light has halved
+const float REACH = 5.0;           // distance at which a light has halved
 
 // Distance to the nearest wall in plan view.
 float nearest(vec2 p) {
@@ -172,7 +172,7 @@ float visible(vec2 p, float z, vec2 light, float dither) {
 vec3 shade(vec2 p, float z, vec3 normal, float dither) {
   vec3 e = vec3(0.0);
   for (int k = 0; k < 3; k++) {
-    vec2 light = uLights[k] * (1.0 - LIGHT / CAMERA);
+    vec2 light = uLights[k];
     vec3 toLight = vec3(light - p, LIGHT - z);
     float facing = normal.z > 0.5 ? 1.0 : max(dot(normal, normalize(toLight)), 0.0);
     if (facing <= 0.0) continue;

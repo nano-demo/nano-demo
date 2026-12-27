@@ -53,12 +53,31 @@
 
   TITLES.clocks = {
     label: "Clocks",
+    params: {
+      SPIN: ["Spin time (s)", 14, 2, 60, 0.5],
+      DWELL: ["Dwell on text (s)", 4, 0, 20, 0.25],
+      HOUR_TURNS: ["Max hour turns", 5, 1, 12, 1],
+      EXTRA_TURNS: ["Extra minute turns", 3, 1, 12, 1],
+      MINUTE: ["Minute hand length", 0.58, 0.2, 1, 0.01],
+      HOUR: ["Hour hand length", 0.42, 0.1, 1, 0.01],
+      MINUTE_WIDTH: ["Minute hand width", 0.05, 0.01, 0.2, 0.005],
+      HOUR_WIDTH: ["Hour hand width", 0.07, 0.01, 0.2, 0.005],
+      FACE: ["Clock face darkness", 0.12, 0, 1, 0.01],
+    },
+    // Position in the cycle. It starts mid-spin so that the text forms soon after loading.
+    setup: () => {
+      let cycle = 0.7, last = 0;
+      return (t, p) => {
+        cycle = (cycle + (t - last) / (p.SPIN + p.DWELL)) % 1;
+        last = t;
+        return { uCycle: [1, [cycle]] };
+      };
+    },
     channel0: { width: COLS, height: ROWS, data },
     still: 6,
     frag: `
 const vec2 GRID = vec2(${COLS}.0, ${ROWS}.0);
-const float PERIOD = 18.0;  // seconds per cycle
-const float HOLD = 0.22;    // fraction of the cycle spent showing the text
+uniform float uCycle;
 const float TAU = 6.2831853;
 
 float hash(vec2 p) {
@@ -69,9 +88,6 @@ float hash(vec2 p) {
 
 // A minute hand and the hour hand it meets halfway together span one cell, so
 // the letters read as unbroken lines against the broken grid of resting clocks.
-const float MINUTE = 0.58;
-const float HOUR = 0.42;
-
 float hand(vec2 p, float angle, float len, float r) {
   vec2 d = vec2(sin(angle), cos(angle));
   return length(p - d * clamp(dot(p, d), 0.0, len)) - r;
@@ -83,8 +99,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   vec2 g = (fragCoord - 0.5 * iResolution.xy) / cell + 0.5 * GRID;
   float px = 1.0 / cell;
 
-  // Begin mid-spin so that the text first forms a few seconds after loading.
-  float phase = smoothstep(HOLD, 1.0, fract(iTime / PERIOD + 0.7));
+  float phase = smoothstep(DWELL / (SPIN + DWELL), 1.0, uCycle);
 
   float face = 1e3, hands = 1e3;
   for (int j = -1; j <= 1; j++)
@@ -96,16 +111,16 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 
     // Whole turns per cycle bring every hand back on target at the same moment.
     // They are positive, hence clockwise, and the minute hand is always faster.
-    float hourTurns = 1.0 + floor(5.0 * hash(id));
-    float minuteTurns = hourTurns + 1.0 + floor(3.0 * hash(id + 71.7));
+    float hourTurns = 1.0 + floor(HOUR_TURNS * hash(id));
+    float minuteTurns = hourTurns + 1.0 + floor(EXTRA_TURNS * hash(id + 71.7));
 
     face = min(face, abs(length(p) - 0.46) - 0.5 * px);
-    hands = min(hands, hand(p, TAU * (rest.x + phase * minuteTurns), MINUTE, max(0.05, 0.6 * px)));
-    hands = min(hands, hand(p, TAU * (rest.y + phase * hourTurns), HOUR, max(0.07, 0.7 * px)));
+    hands = min(hands, hand(p, TAU * (rest.x + phase * minuteTurns), MINUTE, max(MINUTE_WIDTH, 0.6 * px)));
+    hands = min(hands, hand(p, TAU * (rest.y + phase * hourTurns), HOUR, max(HOUR_WIDTH, 0.7 * px)));
   }
 
   vec3 col = vec3(1.0);
-  col = mix(col, vec3(0.88), clamp(0.5 - face / px, 0.0, 1.0));
+  col = mix(col, vec3(1.0 - FACE), clamp(0.5 - face / px, 0.0, 1.0));
   col = mix(col, vec3(0.0), clamp(0.5 - hands / px, 0.0, 1.0));
   fragColor = vec4(col, 1.0);
 }`,

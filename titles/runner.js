@@ -2,15 +2,27 @@
 //   TITLES.name = { label, frag, channel0? }
 // `frag` defines mainImage(out vec4, in vec2) and may use iTime, iResolution, iMouse, iChannel0.
 // `channel0` is optional RGBA8 texture data: { width, height, data }.
-// `setup(canvas)` is optional, for interaction. It returns update(iTime), called every frame,
+// `params` is optional: { NAME: [label, default, min, max, step] }. Each one is a float uniform
+// that `frag` can use by name, and gets a slider when the page is opened with ?tune.
+// `setup(canvas)` is optional, for interaction. It returns update(iTime, params), called every frame,
 // which returns uniforms as { name: [components, flatArray] }; declare them in `frag`.
 // Optional `still` is the iTime shown to visitors who prefer reduced motion.
 // The page opens on a random title, or on the one named by ?title=name in the URL.
 window.TITLES = {};
 
+// Current parameter values of a title, starting from its defaults.
+window.titleValues = function (title) {
+  if (!title.values) {
+    title.values = {};
+    for (const [key, p] of Object.entries(title.params || {})) title.values[key] = p[1];
+  }
+  return title.values;
+};
+
 // Runs a title on a fresh canvas. Returns a function that stops it, or null without WebGL2.
 window.startTitle = function (canvas, name) {
   const title = TITLES[name];
+  const values = titleValues(title);
 
   const gl = canvas.getContext("webgl2", { antialias: false });
   if (!gl) return null;
@@ -36,6 +48,7 @@ window.startTitle = function (canvas, name) {
     uniform vec4 iMouse;
     uniform sampler2D iChannel0;
     out vec4 outColor;
+    ${Object.keys(values).map((key) => `uniform float ${key};`).join("\n")}
     ${title.frag}
     void main() {
       vec4 c = vec4(0.0);
@@ -54,7 +67,8 @@ window.startTitle = function (canvas, name) {
     for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
   }
 
-  const loc = (n) => gl.getUniformLocation(prog, n);
+  const locations = {};
+  const loc = (n) => (n in locations ? locations[n] : (locations[n] = gl.getUniformLocation(prog, n)));
   const uRes = loc("iResolution"), uTime = loc("iTime"), uMouse = loc("iMouse");
   const mouse = [0, 0];
   canvas.addEventListener("pointermove", (e) => {
@@ -77,7 +91,8 @@ window.startTitle = function (canvas, name) {
     gl.viewport(0, 0, w, h);
     gl.uniform3f(uRes, w, h, 1);
     gl.uniform1f(uTime, t);
-    for (const [n, [size, values]] of Object.entries(update(t))) gl[`uniform${size}fv`](loc(n), values);
+    for (const key in values) gl.uniform1f(loc(key), values[key]);
+    for (const [n, [size, array]] of Object.entries(update(t, values))) gl[`uniform${size}fv`](loc(n), array);
     gl.uniform4f(uMouse, mouse[0] * w, mouse[1] * h, 0, 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     requestAnimationFrame(frame);
@@ -92,6 +107,7 @@ window.startTitle = function (canvas, name) {
 // Fills `heading` with a title and `nav` with one dot per title to switch between them.
 window.initTitles = function (heading, nav) {
   const names = Object.keys(TITLES);
+  const tuner = window.createTuner && createTuner();
   let stop = null;
 
   const show = (name) => {
@@ -103,6 +119,7 @@ window.initTitles = function (heading, nav) {
     stop = startTitle(canvas, name);
     if (!stop) { heading.textContent = heading.dataset.text; nav.hidden = true; return; }
     for (const dot of nav.children) dot.setAttribute("aria-pressed", dot.dataset.name === name);
+    if (tuner) tuner(TITLES[name], name);
   };
 
   for (const name of names) {

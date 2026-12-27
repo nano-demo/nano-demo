@@ -1,14 +1,6 @@
-// Infinitely thin upright walls trace NANODEMO on a white floor, seen from above. A red, a green
+// Upright walls, infinitely thin by default, trace NANODEMO on a white floor, seen from above. A red, a green
 // and a blue light hang over them and can be dragged. Units: the box is 8 x 1.
 (function () {
-  const LETTER = 0.58;        // letter height
-  const STRETCH = 1.2;        // horizontal stretch of the letters
-  const GAP = 0.62;           // letter spacing, relative to letter height
-  const SLANT = 0.2;          // italic lean of the uprights
-  const RISE = 0.2;           // upward tilt of the bars, so side light catches them
-  const CAMERA = 9;           // camera height
-  const LIGHT = 3.4;          // light height
-
   const arc = (cx, rx, from, to, n) =>
     Array.from({ length: n + 1 }, (_, i) => {
       const a = ((from + ((to - from) * i) / n) * Math.PI) / 180;
@@ -26,18 +18,22 @@
   };
 
   const word = [..."NANODEMO"].map((c) => GLYPHS[c]);
-  const total = word.reduce((w, g) => w + g[0] * STRETCH, 0) + GAP * (word.length - 1);
-  const segments = [];
-  let x0 = -total / 2;
-  for (const [width, ...lines] of word) {
-    const place = ([x, y]) => [
-      (x0 + x * STRETCH + SLANT * (y - 0.5)) * LETTER,
-      (y - 0.5 + RISE * (x - width / 2) * STRETCH) * LETTER,
-    ];
-    for (const line of lines)
-      for (let i = 1; i < line.length; i++) segments.push(...place(line[i - 1]), ...place(line[i]));
-    x0 += width * STRETCH + GAP;
-  }
+  const build = (p) => {
+    const total = word.reduce((w, g) => w + g[0] * p.STRETCH, 0) + p.GAP * (word.length - 1);
+    const segments = [];
+    let x0 = -total / 2;
+    for (const [width, ...lines] of word) {
+      const place = ([x, y]) => [
+        (x0 + x * p.STRETCH + p.SLANT * (y - 0.5)) * p.LETTER,
+        (y - 0.5 + p.RISE * (x - width / 2) * p.STRETCH) * p.LETTER,
+      ];
+      for (const line of lines)
+        for (let i = 1; i < line.length; i++) segments.push(...place(line[i - 1]), ...place(line[i]));
+      x0 += width * p.STRETCH + p.GAP;
+    }
+    return segments;
+  };
+  const count = word.reduce((n, g) => n + g.slice(1).reduce((m, line) => m + line.length - 1, 0), 0);
 
   // The lights drift slowly and bounce off the edges of the box. A held light
   // stays with the pointer, and carries on in its old direction when released.
@@ -81,8 +77,8 @@
     canvas.addEventListener("pointercancel", drop);
     canvas.addEventListener("pointerleave", () => { pointer = null; });
 
-    return (t) => {
-      const dt = Math.min(t - last, 0.1);   // no jump after the tab was hidden
+    return (t, p) => {
+      const dt = p.SPEED * Math.min(t - last, 0.1);   // no jump after the tab was hidden
       last = t;
       const target = held || pick(pointer);
       canvas.style.cursor = held ? "grabbing" : target ? "grab" : "";
@@ -96,27 +92,39 @@
         l.size += ((l === target ? 1.15 : 1) - l.size) * 0.2;
       }
       return {
-        uSegments: [4, segments],
+        uSegments: [4, build(p)],
         uLights: [2, lights.flatMap((l) => [l.px, l.py])],
-        uSizes: [1, lights.map((l) => l.size)],
+        uSizes: [1, lights.map((l) => l.size * p.DOT)],
       };
     };
   };
 
   TITLES.walls = {
     label: "Lights",
+    params: {
+      WALL: ["Wall height", 0.09, 0.01, 0.4, 0.005],
+      THICKNESS: ["Wall thickness", 0, 0, 0.1, 0.002],
+      LIGHT: ["Light height", 3.4, 0.6, 10, 0.1],
+      SOFT: ["Light softness", 0.07, 0.005, 0.5, 0.005],
+      REACH: ["Light reach", 5, 1, 20, 0.25],
+      EXPOSURE: ["Exposure", 2.8, 0.5, 8, 0.1],
+      SPEED: ["Drift speed", 1, 0, 10, 0.1],
+      DOT: ["Dot size", 1, 0.4, 2, 0.05],
+      CAMERA: ["Camera height", 9, 2, 40, 0.5],
+      LETTER: ["Letter size", 0.58, 0.3, 0.8, 0.01],
+      STRETCH: ["Letter width", 1.2, 0.6, 1.6, 0.02],
+      GAP: ["Letter spacing", 0.62, 0.1, 1.2, 0.02],
+      SLANT: ["Italic slant", 0.2, -0.6, 0.6, 0.02],
+      RISE: ["Bar tilt", 0.2, -0.6, 0.6, 0.02],
+    },
     setup,
     frag: `
-const int COUNT = ${segments.length / 4};
+const int COUNT = ${count};
 uniform vec4 uSegments[COUNT];
 uniform float uSizes[3];
 uniform vec2 uLights[3];           // plan positions, drawn where they are
 
-const float CAMERA = ${CAMERA.toFixed(2)};
-const float LIGHT = ${LIGHT.toFixed(2)};
-const float WALL = 0.09;           // wall height
-const float SOFT = 0.07;           // light radius
-const float REACH = 5.0;           // distance at which a light has halved
+#define HALF (0.5 * THICKNESS)
 
 // Distance to the nearest wall in plan view.
 float nearest(vec2 p) {
@@ -162,6 +170,15 @@ float ones(uint x) {
 // Area of a unit disc to one side of a chord, which gives a round light's falloff.
 float disc(float x) { return smoothstep(-1.0, 1.0, x); }
 
+// Slopes of the two tangents from the origin to a wall end of radius HALF.
+vec2 edges(vec2 q) {
+  float s = min(HALF / max(length(q), 1e-6), 1.0), c = sqrt(1.0 - s * s);
+  vec2 lo = vec2(q.x * c + q.y * s, q.y * c - q.x * s);
+  vec2 hi = vec2(q.x * c - q.y * s, q.y * c + q.x * s);
+  return vec2(lo.x > 1e-6 ? lo.y / lo.x : sign(lo.y) * 1e6,
+              hi.x > 1e-6 ? hi.y / hi.x : sign(hi.y) * 1e6);
+}
+
 // Fraction of the light that is visible from the point p at height z.
 float visible(vec2 p, float z, vec2 light, float dither) {
   float h = LIGHT - z, top = WALL - z;
@@ -170,8 +187,8 @@ float visible(vec2 p, float z, vec2 light, float dither) {
   vec2 d = (light - p) / D, n = vec2(-d.y, d.x);
   if (z == 0.0) p -= 1e-4 * d;     // floor points exactly on a wall line count as behind it
   float l = length(vec2(D, h));
-  float reach = top * (D + SOFT) / (h - SOFT);
-  float spread = SOFT * min(reach / D, 1.0) + 1e-3;
+  float reach = top * (D + SOFT) / (h - SOFT) + HALF;
+  float spread = HALF + SOFT * min(reach / D, 1.0) + 1e-3;
   uint hidden = 0u;
 
   for (int i = 0; i < COUNT; i++) {
@@ -183,13 +200,14 @@ float visible(vec2 p, float z, vec2 light, float dither) {
     if (a.x < 1e-5) a = mix(a, b, (1e-5 - a.x) / (b.x - a.x));
 
     // Project both ends of the wall onto the light.
-    vec2 ends = vec2(a.y / a.x, b.y / b.x) * D / SOFT;
-    float lo = min(ends.x, ends.y), hi = max(ends.x, ends.y);
+    vec2 ea = edges(a), eb = edges(b);
+    float lo = min(ea.x, eb.x) * D / SOFT, hi = max(ea.y, eb.y) * D / SOFT;
     if (hi <= -1.0 || lo >= 1.0) continue;
 
     // Where the central ray, or the nearest one to it, crosses the wall.
     float dy = b.y - a.y;
-    float x = mix(a.x, b.x, abs(dy) < 1e-6 ? 0.0 : clamp(-a.y / dy, 0.0, 1.0));
+    vec2 cross_ = abs(dy) < 1e-6 ? vec2(0.0) : clamp((vec2(-HALF, HALF) - a.y) / dy, 0.0, 1.0);
+    float x = mix(a.x, b.x, min(cross_.x, cross_.y));
     float v = (top * D - x * h) * l / (SOFT * (x * D + top * h));
     if (v <= -1.0) continue;
 
@@ -214,10 +232,29 @@ vec3 shade(vec2 p, float z, vec3 normal, float dither) {
   return e;
 }
 
+// The same for walls with thickness: march through the plan view distance field.
+vec3 traceThick(vec2 s, vec2 p, float dither) {
+  vec2 r = s - p;
+  float far = length(r), t = 0.0, d = nearest(p) - HALF;
+  if (d < 0.0) return shade(p, WALL, vec3(0.0, 0.0, 1.0), dither);
+  for (int i = 0; i < 16 && t < far; i++) {
+    vec2 q = p + r * t / far;
+    d = nearest(q) - HALF;
+    if (d < 4e-4) {
+      vec2 e = vec2(1e-3, 0.0);
+      vec2 n = normalize(vec2(nearest(q + e) - nearest(q - e), nearest(q + e.yx) - nearest(q - e.yx)) + 1e-9);
+      return shade(q + n * 1e-3, WALL * (1.0 - t / far), vec3(n, 0.0), dither);
+    }
+    t += d;
+  }
+  return shade(s, 0.0, vec3(0.0, 0.0, 1.0), dither);
+}
+
 // Trace one view ray, given by the point where it meets the floor. In plan view
 // it is a short segment from p, at wall height, out to s.
 vec3 trace(vec2 s, float dither) {
   vec2 p = s * (1.0 - WALL / CAMERA), r = s - p, along = vec2(0.0);
+  if (THICKNESS > 0.0) return traceThick(s, p, dither);
   float t = 1.0;
   for (int i = 0; i < COUNT; i++) {
     vec2 a = uSegments[i].xy - p, b = uSegments[i].zw - uSegments[i].xy;
@@ -233,7 +270,7 @@ vec3 trace(vec2 s, float dither) {
 }
 
 vec3 display(vec3 e) {
-  e = 1.0 - exp(-2.8 * e);         // soft exposure curve
+  e = 1.0 - exp(-EXPOSURE * e);         // soft exposure curve
   e = 0.012 + 0.988 * e;
   return mix(12.92 * e, 1.055 * pow(e, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, e));
 }
@@ -256,7 +293,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 
   // Supersample only around the walls; shadow edges are already smooth.
   vec3 e;
-  if (nearest(s * (1.0 - 0.5 * WALL / CAMERA)) < 0.5 * WALL / CAMERA * length(s) + 1.5 * px) {
+  if (nearest(s * (1.0 - 0.5 * WALL / CAMERA)) - HALF < 0.5 * WALL / CAMERA * length(s) + 1.5 * px) {
     e = vec3(0.0);
     for (int i = 0; i < 4; i++) {
       vec2 o = vec2(i & 1, i >> 1) * 0.5 - 0.25;
@@ -269,7 +306,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   vec3 col = display(e);
 
   for (int k = 0; k < 3; k++)
-    col = point(col, (s - uLights[k]) / uSizes[k], vec3(k == 0, k == 1, k == 2), px / uSizes[k]);
+    col = point(col, (s - uLights[k]) / uSizes[k], k == 1 ? vec3(0.0, 0.5, 0.16) : vec3(k == 0, 0, k == 2), px / uSizes[k]);
   fragColor = vec4(col, 1.0);
 }`,
   };

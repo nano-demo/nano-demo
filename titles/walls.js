@@ -1,4 +1,4 @@
-// Upright walls trace NANODEMO on a white floor, seen from above. A red, a green
+// Infinitely thin upright walls trace NANODEMO on a white floor, seen from above. A red, a green
 // and a blue light hang over them and can be dragged. Units: the box is 8 x 1.
 (function () {
   const LETTER = 0.58;        // letter height
@@ -17,8 +17,8 @@
   const GLYPHS = {
     N: [0.7, [[0, 0], [0, 1], [0.7, 0], [0.7, 1]]],
     A: [0.8, [[0, 0], [0.4, 1], [0.8, 0]], [[0.132, 0.33], [0.668, 0.33]]],
-    O: [0.8, arc(0.4, 0.4, 0, 360, 28)],
-    D: [0.72, [[0.3, 0], [0, 0], [0, 1], [0.3, 1]], arc(0.3, 0.42, 90, -90, 14)],
+    O: [0.8, arc(0.4, 0.4, 0, 360, 36)],
+    D: [0.72, [[0.3, 0], [0, 0], [0, 1], [0.3, 1]], arc(0.3, 0.42, 90, -90, 18)],
     E: [0.56, [[0.56, 0], [0, 0], [0, 1], [0.56, 1]], [[0, 0.5], [0.48, 0.5]]],
     M: [0.9, [[0, 0], [0, 1], [0.45, 0.15], [0.9, 1], [0.9, 0]]],
   };
@@ -34,13 +34,9 @@
     x0 += width * STRETCH + GAP;
   }
 
-  // Drag the lights by their on-screen position; untouched lights drift slowly.
+  // Drag the lights by their on-screen position. They start in a column on the right.
   const setup = (canvas) => {
-    const lights = [
-      { x: -2.3, y: 0.3, sway: 0.7, rate: 0.17 },
-      { x: 0.1, y: -0.34, sway: 0.7, rate: 0.13 },
-      { x: 2.4, y: 0.26, sway: 0.7, rate: 0.15 },
-    ].map((l) => ({ ...l, px: l.x, py: l.y, held: false }));
+    const lights = [[3.9, 0.39], [3.9, 0], [3.9, -0.42]].map(([px, py]) => ({ px, py }));
     let active = null, dx = 0, dy = 0;
 
     const locate = (e) => {
@@ -56,7 +52,6 @@
       const [x, y, u] = locate(e);
       active = pick(x, y, u);
       if (!active) return;
-      active.held = true;
       dx = active.px - x;
       dy = active.py - y;
       canvas.setPointerCapture(e.pointerId);
@@ -73,10 +68,10 @@
     canvas.addEventListener("pointerup", drop);
     canvas.addEventListener("pointercancel", drop);
 
-    return (t) => {
-      for (const l of lights) if (!l.held) l.px = l.x + l.sway * Math.sin(l.rate * t);
-      return { uSegments: [4, segments], uLights: [2, lights.flatMap((l) => [l.px, l.py])] };
-    };
+    return () => ({
+      uSegments: [4, segments],
+      uLights: [2, lights.flatMap((l) => [l.px, l.py])],
+    });
   };
 
   TITLES.walls = {
@@ -88,23 +83,19 @@ uniform vec2 uLights[3];           // on-screen positions
 
 const float CAMERA = ${CAMERA.toFixed(2)};
 const float LIGHT = ${LIGHT.toFixed(2)};
-const float WALL = 0.18;           // wall height
-const float HALF = 0.016;          // half the wall thickness
+const float WALL = 0.09;           // wall height
 const float SOFT = 0.07;           // light radius
 const float REACH = 3.6;           // distance at which a light has halved
 
-// Signed distance to the walls in plan view, and the outward normal.
-vec3 walls(vec2 p) {
+// Distance to the nearest wall in plan view.
+float nearest(vec2 p) {
   float best = 1e9;
-  vec2 dir = vec2(0.0);
   for (int i = 0; i < COUNT; i++) {
     vec2 a = p - uSegments[i].xy, b = uSegments[i].zw - uSegments[i].xy;
     vec2 v = a - b * clamp(dot(a, b) / dot(b, b), 0.0, 1.0);
-    float d = dot(v, v);
-    if (d < best) { best = d; dir = v; }
+    best = min(best, dot(v, v));
   }
-  best = sqrt(best);
-  return vec3(best - HALF, dir / max(best, 1e-6));
+  return sqrt(best);
 }
 
 // Each light is an area light with 32 samples, one per bit. Sample i sits at
@@ -140,16 +131,6 @@ float ones(uint x) {
 // Area of a unit disc to one side of a chord, which gives a round light's falloff.
 float disc(float x) { return smoothstep(-1.0, 1.0, x); }
 
-// Tangent of the angle to either edge of a wall end seen from the origin.
-vec2 edges(vec2 q) {
-  float m = length(q);
-  float s = min(HALF / m, 1.0), c = sqrt(1.0 - s * s);
-  vec2 lo = vec2(q.x * c + q.y * s, q.y * c - q.x * s);
-  vec2 hi = vec2(q.x * c - q.y * s, q.y * c + q.x * s);
-  return vec2(lo.x > 1e-5 ? lo.y / lo.x : sign(lo.y) * 1e5,
-              hi.x > 1e-5 ? hi.y / hi.x : sign(hi.y) * 1e5);
-}
-
 // Fraction of the light that is visible from the point p at height z.
 float visible(vec2 p, float z, vec2 light, float dither) {
   float h = LIGHT - z, top = WALL - z;
@@ -157,8 +138,8 @@ float visible(vec2 p, float z, vec2 light, float dither) {
   float D = max(length(light - p), 1e-4);
   vec2 d = (light - p) / D, n = vec2(-d.y, d.x);
   float l = length(vec2(D, h));
-  float reach = top * (D + SOFT) / (h - SOFT) + HALF;
-  float spread = HALF + SOFT * min(reach / D, 1.0) + 1e-3;
+  float reach = top * (D + SOFT) / (h - SOFT);
+  float spread = SOFT * min(reach / D, 1.0) + 1e-3;
   uint hidden = 0u;
 
   for (int i = 0; i < COUNT; i++) {
@@ -166,18 +147,17 @@ float visible(vec2 p, float z, vec2 light, float dither) {
     a = vec2(dot(a, d), dot(a, n));
     b = vec2(dot(b, d), dot(b, n));
     if (a.x > b.x) { vec2 t = a; a = b; b = t; }
-    if (b.x < 1e-3 || a.x > reach || min(a.y, b.y) > spread || max(a.y, b.y) < -spread) continue;
-    if (a.x < 1e-3) a = mix(a, b, (1e-3 - a.x) / (b.x - a.x));
+    if (b.x < 1e-5 || a.x > reach || min(a.y, b.y) > spread || max(a.y, b.y) < -spread) continue;
+    if (a.x < 1e-5) a = mix(a, b, (1e-5 - a.x) / (b.x - a.x));
 
-    vec2 ea = edges(a), eb = edges(b);
-    float lo = min(ea.x, eb.x) * D / SOFT, hi = max(ea.y, eb.y) * D / SOFT;
+    // Project both ends of the wall onto the light.
+    vec2 ends = vec2(a.y / a.x, b.y / b.x) * D / SOFT;
+    float lo = min(ends.x, ends.y), hi = max(ends.x, ends.y);
     if (hi <= -1.0 || lo >= 1.0) continue;
 
-    // Nearest point where the central ray is inside the wall.
+    // Where the central ray, or the nearest one to it, crosses the wall.
     float dy = b.y - a.y;
-    dy = abs(dy) < 1e-5 ? 1e-5 : dy;
-    vec2 s = clamp((vec2(-HALF, HALF) - a.y) / dy, 0.0, 1.0);
-    float x = max(mix(a.x, b.x, min(s.x, s.y)), 0.0);
+    float x = mix(a.x, b.x, abs(dy) < 1e-6 ? 0.0 : clamp(-a.y / dy, 0.0, 1.0));
     float v = (top * D - x * h) * l / (SOFT * (x * D + top * h));
     if (v <= -1.0) continue;
 
@@ -202,22 +182,22 @@ vec3 shade(vec2 p, float z, vec3 normal, float dither) {
   return e;
 }
 
-// Trace one view ray, given by the point where it meets the floor.
+// Trace one view ray, given by the point where it meets the floor. In plan view
+// it is a short segment from p, at wall height, out to s.
 vec3 trace(vec2 s, float dither) {
-  vec2 p = s * (1.0 - WALL / CAMERA);
-  vec2 step = s - p;
-  float far = length(step), t = 0.0;
-  vec3 w = walls(p);
-  if (w.x < 0.0) return shade(p, WALL, vec3(0.0, 0.0, 1.0), dither);
-  for (int i = 0; i < 12 && t < far; i++) {
-    if (w.x < 4e-4) {
-      vec2 q = p + step * t / far;
-      return shade(q + w.yz * 1e-3, WALL * (1.0 - t / far), vec3(w.yz, 0.0), dither);
-    }
-    t += w.x;
-    if (t < far) w = walls(p + step * t / far);
+  vec2 p = s * (1.0 - WALL / CAMERA), r = s - p, along = vec2(0.0);
+  float t = 1.0;
+  for (int i = 0; i < COUNT; i++) {
+    vec2 a = uSegments[i].xy - p, b = uSegments[i].zw - uSegments[i].xy;
+    float det = r.x * b.y - r.y * b.x;
+    if (abs(det) < 1e-9) continue;
+    float hit = (a.x * b.y - a.y * b.x) / det, u = (a.x * r.y - a.y * r.x) / det;
+    if (hit >= 0.0 && hit < t && u >= 0.0 && u <= 1.0) { t = hit; along = b; }
   }
-  return shade(s, 0.0, vec3(0.0, 0.0, 1.0), dither);
+  if (t == 1.0) return shade(s, 0.0, vec3(0.0, 0.0, 1.0), dither);
+  vec2 n = normalize(vec2(-along.y, along.x));
+  if (dot(n, r) > 0.0) n = -n;     // the side that faces the camera
+  return shade(p + r * t + n * 1e-4, WALL * (1.0 - t), vec3(n, 0.0), dither);
 }
 
 vec3 display(vec3 e) {
@@ -233,7 +213,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 
   // Supersample only around the walls; shadow edges are already smooth.
   vec3 e;
-  if (walls(s * (1.0 - 0.5 * WALL / CAMERA)).x < 0.5 * WALL / CAMERA * length(s) + 1.5 * px) {
+  if (nearest(s * (1.0 - 0.5 * WALL / CAMERA)) < 0.5 * WALL / CAMERA * length(s) + 1.5 * px) {
     e = vec3(0.0);
     for (int i = 0; i < 4; i++) {
       vec2 o = vec2(i & 1, i >> 1) * 0.5 - 0.25;

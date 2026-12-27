@@ -41,7 +41,7 @@
 
   // Drag the lights by their on-screen position. They start in a column on the right.
   const setup = (canvas) => {
-    const lights = [[3.88, 0.35], [3.88, -0.03], [3.88, -0.41]].map(([px, py]) => ({ px, py, size: 1 }));
+    const lights = [[3.86, 0.32], [3.86, -0.045], [3.86, -0.41]].map(([px, py]) => ({ px, py, size: 1 }));
     let active = null, hover = null, dx = 0, dy = 0;
 
     const locate = (e) => {
@@ -67,7 +67,7 @@
       const [x, y, u] = locate(e);
       if (!active) { hover = pick(x, y, u); canvas.style.cursor = hover ? "grab" : ""; return; }
       active.px = Math.min(3.9, Math.max(-3.9, x + dx));
-      active.py = Math.min(0.36, Math.max(-0.41, y + dy));
+      active.py = Math.min(0.32, Math.max(-0.41, y + dy));
     });
     const drop = () => { active = null; canvas.style.cursor = ""; };
     canvas.addEventListener("pointerup", drop);
@@ -225,6 +225,43 @@ float box(vec2 p, vec2 b, float r) {
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 
+float cover(float d, float w) { return clamp(0.5 - d / w, 0.0, 1.0); }
+
+// A lit glass bulb hanging from its screw base, drawn over col. w is one pixel.
+vec3 bulb(vec3 col, vec2 q, vec3 hue, float w) {
+  const float R = 0.078;
+  float ball = length(q) - R;
+  float neck = box(q - vec2(0.0, 0.07), vec2(0.031, 0.034), 0.004);
+  float m = max(0.035 - abs(ball - neck), 0.0) / 0.035;
+  float glass = min(ball, neck) - m * m * 0.035 * 0.25;
+  float base = box(q - vec2(0.0, 0.122), vec2(0.034, 0.021), 0.006);
+  float tip = box(q - vec2(0.0, 0.147), vec2(0.017, 0.008), 0.005);
+  float all3 = min(glass, min(base, tip));
+
+  // Coloured glow, then a pale rim and a fine dark outline to lift it off the shadows.
+  col = mix(col, mix(hue, vec3(1.0), 0.25), 0.55 * exp(-max(glass, 0.0) / 0.022));
+  col = mix(col, vec3(1.0), 0.85 * cover(all3 - 0.011, w));
+  col = mix(col, vec3(0.07), cover(all3 - 0.0055, w));
+
+  // Brass screw base: a cylinder highlight with slanted threads.
+  float round_ = sqrt(max(1.0 - q.x * q.x / (0.036 * 0.036), 0.0));
+  float shine = exp(-pow((q.x + 0.012) / 0.009, 2.0));
+  float thread = 0.5 + 0.5 * cos((q.y + 0.12 * q.x - 0.122) * 6.2831853 / 0.0145);
+  vec3 metal = mix(vec3(0.33, 0.31, 0.29), vec3(0.80, 0.78, 0.74), round_) + 0.3 * shine;
+  metal *= mix(0.5, 1.0, smoothstep(0.1, 0.6, thread));
+  col = mix(col, vec3(0.16), cover(tip, w));
+  col = mix(col, min(metal, 1.0), cover(base, w));
+
+  // Glass: deep colour at the rim, a hot core, and a reflection at the upper left.
+  float depth = clamp(-glass / R, 0.0, 1.0);
+  vec3 body = mix(hue * 0.55, mix(hue, vec3(1.0), 0.10), smoothstep(0.0, 0.45, depth));
+  body = mix(body, vec3(1.0), 0.9 * exp(-dot(q, q) / (0.030 * 0.030)));
+  vec2 g = mat2(0.78, 0.62, -0.62, 0.78) * (q - vec2(-0.036, 0.034));
+  body = mix(body, vec3(1.0), 0.85 * smoothstep(1.25, 0.6, length(g / vec2(0.010, 0.021))));
+  body += 0.22 * smoothstep(0.012, 0.0, abs(length(q) - 0.064)) * smoothstep(0.3, 1.0, dot(normalize(q + 1e-5), vec2(0.6, -0.8)));
+  return mix(col, min(body, 1.0), cover(glass, w));
+}
+
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   float px = 1.0 / iResolution.y;
   vec2 s = (fragCoord - 0.5 * iResolution.xy) * px;
@@ -244,19 +281,8 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   }
   vec3 col = display(e);
 
-  // The lamps: a coloured disc in a black ring, with a ridged grab bar on top.
-  for (int k = 0; k < 3; k++) {
-    vec3 hue = vec3(k == 0, k == 1, k == 2);
-    vec2 q = (s - uLights[k]) / uSizes[k];
-    float w = px / uSizes[k];
-    vec2 g = q - vec2(0.0, 0.094);
-    float body = min(length(q) - 0.072, box(g, vec2(0.046, 0.024), 0.012));
-    float ridges = box(vec2(abs(abs(g.x) - 0.01) - 0.01, g.y), vec2(0.0035, 0.011), 0.002);
-    col = mix(col, vec3(1.0), clamp((0.009 - body) / w + 0.5, 0.0, 1.0));
-    col = mix(col, vec3(0.0), clamp(0.5 - body / w, 0.0, 1.0));
-    col = mix(col, vec3(1.0), clamp(0.5 - ridges / w, 0.0, 1.0));
-    col = mix(col, mix(hue, vec3(1.0), 0.12), clamp((0.053 - length(q)) / w + 0.5, 0.0, 1.0));
-  }
+  for (int k = 0; k < 3; k++)
+    col = bulb(col, (s - uLights[k]) / uSizes[k], vec3(k == 0, k == 1, k == 2), px / uSizes[k]);
   fragColor = vec4(col, 1.0);
 }`,
   };

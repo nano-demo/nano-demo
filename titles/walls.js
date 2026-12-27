@@ -1,7 +1,6 @@
 // Upright walls, infinitely thin by default, trace NANODEMO on a white floor, seen from above. A red, a green
 // and a blue light hang over them and can be dragged. Units: the box is 8 x 2.
-// Three titles share this file: the plain lights, one where light spreads in slow pulses,
-// and one where the lights bounce off the letters.
+// The second title makes the walls of rainbow coloured glass.
 (function () {
   const LINES = ["NANO", "DEMO"].map((line) => [...line].map((c) => LETTERS[c]));
   const build = (p) => {
@@ -26,54 +25,13 @@
   // The lights drift slowly and bounce off the edges of the box. A held light stays
   // with the pointer. It can be thrown, and then slows down to its drift speed; let go
   // at rest, it carries on in its old direction.
-  // With `pulse`, each light also sends out rings of light: on a timer, when it bounces and
-  // when it is thrown. A tap on the floor sends out a white one.
-  // With `collide`, the walls stop the lights too, unless they are held.
-  const PULSES = 8, BODY = 0.085;
-
-  // Moves a light by one short step among the walls, without ever passing through one.
-  const crosses = (x0, y0, x1, y1, walls) => {
-    for (let i = 0; i < walls.length; i += 4) {
-      const bx = walls[i + 2] - walls[i], by = walls[i + 3] - walls[i + 1], rx = x1 - x0, ry = y1 - y0;
-      const det = rx * by - ry * bx, ax = walls[i] - x0, ay = walls[i + 1] - y0;
-      if (Math.abs(det) < 1e-12) continue;
-      const along = (ax * by - ay * bx) / det, u = (ax * ry - ay * rx) / det;
-      if (along >= 0 && along <= 1 && u >= -1e-6 && u <= 1 + 1e-6) return true;
-    }
-    return false;
-  };
-  const step = (l, dt, walls) => {
-    const { px, py, vx, vy } = l;
-    l.px += vx * dt;
-    l.py += vy * dt;
-    for (let pass = 0; pass < 3; pass++)
-      for (let i = 0; i < walls.length; i += 4) {
-        const bx = walls[i + 2] - walls[i], by = walls[i + 3] - walls[i + 1];
-        const ax = l.px - walls[i], ay = l.py - walls[i + 1];
-        const u = Math.min(1, Math.max(0, (ax * bx + ay * by) / (bx * bx + by * by)));
-        const nx = ax - u * bx, ny = ay - u * by, d = Math.hypot(nx, ny);
-        if (d >= BODY || d < 1e-9) continue;
-        l.px += (nx / d) * (BODY - d);
-        l.py += (ny / d) * (BODY - d);
-        const into = (l.vx * nx + l.vy * ny) / d;
-        if (into < 0) { l.vx -= (2 * into * nx) / d; l.vy -= (2 * into * ny) / d; }
-      }
-    if (!crosses(px, py, l.px, l.py, walls)) return;
-    // Wedged between walls: slide on if the way is clear, or else turn back.
-    const clear = !crosses(px, py, px + vx * dt, py + vy * dt, walls);
-    l.px = clear ? px + vx * dt : px;
-    l.py = clear ? py + vy * dt : py;
-    l.vx = clear ? vx : -vx;
-    l.vy = clear ? vy : -vy;
-  };
-
-  const makeSetup = ({ pulse = false, collide = false }) => (canvas) => {
+  const setup = (canvas) => {
     const X = 3.91, Y = 0.91;
     const lights = [
       { px: 3.8, py: 0.62, vx: -0.15, vy: -0.082 },
       { px: 3.8, py: 0, vx: -0.11, vy: 0.093 },
       { px: 3.8, py: -0.62, vx: -0.13, vy: 0.071 },
-    ].map((l) => ({ ...l, driftX: Math.abs(l.vx), driftY: Math.abs(l.vy), size: 1, turn: -1 }));
+    ].map((l) => ({ ...l, driftX: Math.abs(l.vx), driftY: Math.abs(l.vy), size: 1 }));
     let trail = [], thrown = null;
     let pointer = null, held = null, dx = 0, dy = 0, last = 0;
 
@@ -86,14 +44,12 @@
       const [d, light] = lights.map((l) => [Math.hypot(l.px - p.x, l.py - p.y), l]).sort((a, b) => a[0] - b[0])[0];
       return d < p.reach ? light : null;
     };
-    const pulses = [], queue = [];
-    const emit = (x, y, channel) => queue.push({ x, y, channel });
     const clamp = (v, m) => Math.min(m, Math.max(-m, v));
     canvas.style.touchAction = "none";
     canvas.addEventListener("pointerdown", (e) => {
       pointer = locate(e);
       held = pick(pointer);
-      if (!held) { if (pulse) emit(pointer.x, pointer.y, 3); return; }
+      if (!held) return;
       trail = [];
       dx = held.px - pointer.x;
       dy = held.py - pointer.y;
@@ -138,47 +94,24 @@
         const toss = speed > 0.3;
         light.vx = toss ? vx * scale || 1e-6 : Math.sign(light.vx) * light.driftX * p.SPEED;
         light.vy = toss ? vy * scale || 1e-6 : Math.sign(light.vy) * light.driftY * p.SPEED;
-        if (pulse && toss) emit(light.px, light.py, lights.indexOf(light));
         thrown = null;
       }
       const settle = 1 - Math.exp(-dt / p.THROW_TIME);
       const target = held || pick(pointer);
       canvas.style.cursor = held ? "grabbing" : target ? "grab" : "";
-      const walls = build(p);
-      lights.forEach((l, k) => {
+      for (const l of lights) {
         if (l !== held) {
-          if (collide) {
-            const speed = Math.hypot(l.vx, l.vy), change = 1 + ((Math.hypot(l.driftX, l.driftY) * p.SPEED) / speed - 1) * settle;
-            l.vx *= change;
-            l.vy *= change;
-          } else {
-            l.vx += (Math.sign(l.vx) * l.driftX * p.SPEED - l.vx) * settle;
-            l.vy += (Math.sign(l.vy) * l.driftY * p.SPEED - l.vy) * settle;
-          }
-          const steps = collide ? Math.max(1, Math.ceil((Math.hypot(l.vx, l.vy) * dt) / (0.4 * BODY))) : 1;
-          let hit = false;
-          for (let i = 0; i < steps; i++) {
-            if (collide) step(l, dt / steps, walls);
-            else { l.px += l.vx * dt; l.py += l.vy * dt; }
-            if (Math.abs(l.px) >= X) { l.px = clamp(l.px, X); l.vx = -Math.sign(l.px) * Math.abs(l.vx); hit = true; }
-            if (Math.abs(l.py) >= Y) { l.py = clamp(l.py, Y); l.vy = -Math.sign(l.py) * Math.abs(l.vy); hit = true; }
-          }
-          if (pulse && hit) emit(l.px, l.py, k);
+          l.vx += (Math.sign(l.vx) * l.driftX * p.SPEED - l.vx) * settle;
+          l.vy += (Math.sign(l.vy) * l.driftY * p.SPEED - l.vy) * settle;
+          l.px += l.vx * dt;
+          l.py += l.vy * dt;
+          if (Math.abs(l.px) >= X) { l.px = clamp(l.px, X); l.vx = -Math.sign(l.px) * Math.abs(l.vx); }
+          if (Math.abs(l.py) >= Y) { l.py = clamp(l.py, Y); l.vy = -Math.sign(l.py) * Math.abs(l.vy); }
         }
-        // The lights take turns, also after a pause in which turns were missed.
-        const turn = pulse ? Math.floor((t - 0.4) / p.EVERY - k) : -1;
-        if (turn !== l.turn && turn >= 0 && turn % 3 === 0) emit(l.px, l.py, k);
-        l.turn = turn;
         l.size += ((l === target ? 1.15 : 1) - l.size) * 0.2;
-      });
-      // The newest pulses replace the oldest.
-      for (const q of queue.splice(0)) pulses.unshift({ ...q, born: t });
-      pulses.length = Math.min(pulses.length, PULSES);
-      const rings = Array.from({ length: PULSES }, (_, i) => pulses[i])
-        .flatMap((q) => (q ? [q.x, q.y, (t - q.born) * p.LIGHTSPEED, q.channel] : [0, 0, -1, 0]));
+      }
       return {
-        ...(pulse && { uPulses: [4, rings] }),
-        uSegments: [4, walls],
+        uSegments: [4, build(p)],
         uLights: [2, lights.flatMap((l) => [l.px, l.py])],
         uSizes: [1, lights.map((l) => l.size * p.DOT)],
       };
@@ -204,17 +137,12 @@
     SLANT: ["Italic slant", 0.2, -0.6, 0.6, 0.02],
     RISE: ["Bar tilt", 0.14, -0.6, 0.6, 0.02],
   };
-  // The same knobs with other defaults.
-  const tuned = (defaults) =>
-    Object.fromEntries(Object.entries(PARAMS).map(([k, [label, value, ...range]]) => [k, [label, defaults[k] ?? value, ...range]]));
 
-  const makeFrag = (pulse) => `
+  const COMMON = `
 const int COUNT = ${count};
 uniform vec4 uSegments[COUNT];
 uniform float uSizes[3];
 uniform vec2 uLights[3];           // plan positions, drawn where they are
-
-${pulse ? `uniform vec4 uPulses[${PULSES}];       // plan position, radius of the front, channel or 3 for white` : "#define BASE 1.0"}
 
 #define HALF (0.5 * THICKNESS)
 
@@ -229,6 +157,33 @@ float nearest(vec2 p) {
   return sqrt(best);
 }
 
+// Area of a unit disc to one side of a chord, which gives a round light's falloff.
+float disc(float x) { return smoothstep(-1.0, 1.0, x); }
+
+vec3 display(vec3 e) {
+  e = 1.0 - exp(-EXPOSURE * e);         // soft exposure curve
+  e = 0.012 + 0.988 * e;
+  return mix(12.92 * e, 1.055 * pow(e, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, e));
+}
+
+float cover(float d, float w) { return clamp(0.5 - d / w, 0.0, 1.0); }
+
+// A flat coloured point inside a thin ring, on white. w is one pixel.
+vec3 point(vec3 col, vec2 q, vec3 hue, float w) {
+  float d = length(q);
+  hue = mix(hue, vec3(1.0), 0.12);
+  col = mix(col, vec3(1.0), cover(d - 0.078, w));
+  col = mix(col, hue, cover(abs(d - 0.067) - max(0.0035, 0.5 * w), w));
+  return mix(col, hue, cover(d - 0.046, w));
+}
+
+`;
+
+  TITLES.walls = {
+    label: "Lights",
+    params: PARAMS,
+    setup,
+    frag: `${COMMON}
 // Each light is an area light with 32 samples, one per bit. Sample i sits at
 // u = i / 32 across the light and at v = bitreverse(i) / 32 up it. A wall hides a
 // contiguous range in u and everything below some v, so it is a mask, and taking
@@ -258,9 +213,6 @@ float ones(uint x) {
   x = (x + (x >> 4)) & 0x0f0f0f0fu;
   return float((x * 0x01010101u) >> 24);
 }
-
-// Area of a unit disc to one side of a chord, which gives a round light's falloff.
-float disc(float x) { return smoothstep(-1.0, 1.0, x); }
 
 // Slopes of the two tangents from the origin to a wall end of radius HALF.
 vec2 edges(vec2 q) {
@@ -319,22 +271,9 @@ vec3 shade(vec2 p, float z, vec3 normal, float dither) {
     float facing = normal.z > 0.5 ? 1.0 : max(dot(normal, normalize(toLight)), 0.0);
     if (facing <= 0.0) continue;
     float D = length(toLight.xy) / REACH;
-    e[k] = BASE * facing / (1.0 + D * D) * visible(p, z, light, dither);
+    e[k] = facing / (1.0 + D * D) * visible(p, z, light, dither);
   }
-${pulse ? `
-  // Light in flight: bright just behind the front, fading further back.
-  for (int k = 0; k < ${PULSES}; k++) {
-    vec4 q = uPulses[k];
-    float D = length(q.xy - p), behind = q.z - D;
-    if (behind <= 0.0 || behind > 5.0 * TAIL) continue;
-    float facing = normal.z > 0.5 ? 1.0 : max(dot(normal, normalize(vec3(q.xy - p, LIGHT - z))), 0.0);
-    if (facing <= 0.0) continue;
-    float flash = STRENGTH * smoothstep(0.0, 0.05, behind) * exp(-behind / TAIL);
-    D /= REACH;
-    flash *= facing / (1.0 + D * D) * visible(p, z, q.xy, dither);
-    e += q.w > 2.5 ? vec3(flash) : flash * vec3(equal(ivec3(0, 1, 2), ivec3(q.w + 0.5)));
-  }
-` : ""}  return e;
+  return e;
 }
 
 // The same for walls with thickness: march through the plan view distance field.
@@ -374,23 +313,6 @@ vec3 trace(vec2 s, float dither) {
   return shade(p + r * t + n * 1e-4, WALL * (1.0 - t), vec3(n, 0.0), dither);
 }
 
-vec3 display(vec3 e) {
-  e = 1.0 - exp(-EXPOSURE * e);         // soft exposure curve
-  e = 0.012 + 0.988 * e;
-  return mix(12.92 * e, 1.055 * pow(e, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, e));
-}
-
-float cover(float d, float w) { return clamp(0.5 - d / w, 0.0, 1.0); }
-
-// A flat coloured point inside a thin ring, on white. w is one pixel.
-vec3 point(vec3 col, vec2 q, vec3 hue, float w) {
-  float d = length(q);
-  hue = mix(hue, vec3(1.0), 0.12);
-  col = mix(col, vec3(1.0), cover(d - 0.078, w));
-  col = mix(col, hue, cover(abs(d - 0.067) - max(0.0035, 0.5 * w), w));
-  return mix(col, hue, cover(d - 0.046, w));
-}
-
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   float px = 2.0 / iResolution.y;
   vec2 s = (fragCoord - 0.5 * iResolution.xy) * px;
@@ -413,28 +335,103 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   for (int k = 0; k < 3; k++)
     col = point(col, (s - uLights[k]) / uSizes[k], k == 1 ? vec3(0.0, 0.5, 0.16) : vec3(k == 0, 0, k == 2), px / uSizes[k]);
   fragColor = vec4(col, 1.0);
-}`;
-
-  TITLES.walls = { label: "Lights", params: PARAMS, setup: makeSetup({}), frag: makeFrag(false) };
-
-  TITLES.pulse = {
-    label: "Pulses",
-    params: {
-      LIGHTSPEED: ["Speed of light", 1.8, 0.2, 10, 0.1],
-      TAIL: ["Pulse length", 0.9, 0.05, 5, 0.05],
-      STRENGTH: ["Pulse brightness", 0.9, 0, 4, 0.05],
-      BASE: ["Steady light", 0.16, 0, 1, 0.01],
-      EVERY: ["Time between pulses (s)", 1.4, 0.2, 10, 0.1],
-      ...tuned({ LIGHT: 1.4, WALL: 0.12 }),
-    },
-    setup: makeSetup({ pulse: true }),
-    frag: makeFrag(true),
+}`,
   };
 
-  TITLES.bounce = {
-    label: "Bounce",
-    params: tuned({ LIGHT: 1.7, WALL: 0.12, SPEED: 3, THROW_TIME: 2.5 }),
-    setup: makeSetup({ collide: true }),
-    frag: makeFrag(false),
+  const tuned = (values) =>
+    Object.fromEntries(Object.entries(PARAMS).filter(([k]) => k !== "THICKNESS").map(([k, [label, value, ...range]]) => [k, [label, values[k] ?? value, ...range]]));
+
+  TITLES.glass = {
+    label: "Glass",
+    params: {
+      TINT: ["Glass tint", 1, 0, 4, 0.05],
+      FIRST: ["First hue", 0, 0, 1, 0.01],
+      HUES: ["Hue range", 0.83, -1, 3, 0.01],
+      RIM: ["Glass edge", 0.016, 0, 0.06, 0.001],
+      ...tuned({ WALL: 0.24 }),
+    },
+    setup,
+    frag: `
+#define THICKNESS 0.0
+${COMMON}
+// Colour that the glass lets through, by position along the text.
+vec3 rainbow(float x) {
+  float h = FIRST + HUES * (x + 3.0) / 6.0;
+  return smoothstep(0.1, 0.9, 0.5 + 0.5 * cos(6.2831853 * (h - vec3(0.0, 1.0, 2.0) / 3.0)));
+}
+
+// Optical density: it adds up over panes, and light falls off as exp(-density).
+vec3 density(float x) { return -TINT * log(mix(vec3(0.03), vec3(0.97), rainbow(x))); }
+
+// Share of one light that reaches the floor at p, for the light's own channel.
+float through(vec2 p, vec2 light, vec3 channel) {
+  float D = max(length(light - p), 1e-4);
+  vec2 d = (light - p) / D, n = vec2(-d.y, d.x);
+  float l = length(vec2(D, LIGHT)), total = 0.0;
+  float reach = WALL * (D + SOFT) / max(LIGHT - SOFT, 0.05);
+
+  for (int i = 0; i < COUNT; i++) {
+    vec2 a = uSegments[i].xy - p, b = uSegments[i].zw - p;
+    a = vec2(dot(a, d), dot(a, n));
+    b = vec2(dot(b, d), dot(b, n));
+    if (a.x > b.x) { vec2 t = a; a = b; b = t; }
+    float spread = SOFT + 1e-3;
+    if (b.x < 1e-5 || a.x > reach || min(a.y, b.y) > spread || max(a.y, b.y) < -spread) continue;
+    if (a.x < 1e-5) a = mix(a, b, (1e-5 - a.x) / (b.x - a.x));
+
+    // Part of the light seen through this pane, across and up.
+    float s0 = a.y / a.x * D / SOFT, s1 = b.y / b.x * D / SOFT;
+    float across = abs(disc(s1) - disc(s0));
+    float dy = b.y - a.y, u = abs(dy) < 1e-6 ? 0.0 : clamp(-a.y / dy, 0.0, 1.0);
+    float x = mix(a.x, b.x, u);
+    float up = disc((WALL * D - x * LIGHT) * l / (SOFT * (x * D + WALL * LIGHT)));
+    if (across * up > 0.0) total += across * up * dot(density(p.x + d.x * x), channel);
+  }
+  return exp(-total);
+}
+
+vec3 trace(vec2 s) {
+  vec3 e;
+  for (int k = 0; k < 3; k++) {
+    float D = length(uLights[k] - s) / REACH;
+    e[k] = through(s, uLights[k], vec3(k == 0, k == 1, k == 2)) / (1.0 + D * D);
+  }
+  // The floor is seen through any pane between it and the camera.
+  vec2 p = s * (1.0 - WALL / CAMERA), r = s - p;
+  vec3 total = vec3(0.0);
+  for (int i = 0; i < COUNT; i++) {
+    vec2 a = uSegments[i].xy - p, b = uSegments[i].zw - uSegments[i].xy;
+    float det = r.x * b.y - r.y * b.x;
+    if (abs(det) < 1e-9) continue;
+    float hit = (a.x * b.y - a.y * b.x) / det, u = (a.x * r.y - a.y * r.x) / det;
+    if (hit >= 0.0 && hit < 1.0 && u >= 0.0 && u < 1.0) total += density(p.x + r.x * hit);
+  }
+  return e * exp(-total);
+}
+
+void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+  float px = 2.0 / iResolution.y;
+  vec2 s = (fragCoord - 0.5 * iResolution.xy) * px;
+
+  // Supersample only around the panes; shadow edges are already smooth.
+  vec3 e = vec3(0.0);
+  if (nearest(s * (1.0 - 0.5 * WALL / CAMERA)) < 0.5 * WALL / CAMERA * length(s) + 1.5 * px) {
+    for (int i = 0; i < 4; i++) {
+      vec2 o = vec2(i & 1, i >> 1) * 0.5 - 0.25;
+      e += trace(s + mat2(0.894, 0.447, -0.447, 0.894) * o * px) * 0.25;
+    }
+  } else {
+    e = trace(s);
+  }
+  vec3 col = display(e);
+
+  // The top edge of the glass, where the colour is deepest.
+  vec2 top = s * (1.0 - WALL / CAMERA);
+  col = mix(col, 0.82 * rainbow(top.x), step(1e-4, RIM) * cover(nearest(top) - 0.5 * RIM, px));
+
+  for (int k = 0; k < 3; k++)
+    col = point(col, (s - uLights[k]) / uSizes[k], k == 1 ? vec3(0.0, 0.5, 0.16) : vec3(k == 0, 0, k == 2), px / uSizes[k]);
+  fragColor = vec4(col, 1.0);
+}`,
   };
 })();

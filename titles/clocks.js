@@ -138,6 +138,8 @@
       PUSH: ["Push strength", 8, 0, 40, 0.5],
       PUSH_RADIUS: ["Push radius", 6, 1, 30, 0.5],
       RESPONSE: ["Push response (s)", 0.15, 0.02, 1, 0.01],
+      SATURATION: ["Colour saturation", 0.9, 0, 1, 0.01],
+      LIGHTNESS: ["Colour lightness", 0.6, 0, 1, 0.01],
       FACE: ["Clock face darkness", 0.12, 0, 1, 0.01],
     },
     setup,
@@ -153,13 +155,36 @@ float hand(vec2 p, float angle, float len, float r) {
   return length(p - d * clamp(dot(p, d), 0.0, len)) - r;
 }
 
+vec3 oklch(float l, float c, float h) {
+  float a = c * cos(h), b = c * sin(h);
+  vec3 m = vec3(l + 0.3963377774 * a + 0.2158037573 * b, l - 0.1055613458 * a - 0.0638541728 * b, l - 0.0894841775 * a - 1.2914855480 * b);
+  m = m * m * m;
+  return vec3(dot(m, vec3(4.0767416621, -3.3077115913, 0.2309699292)), dot(m, vec3(-1.2684380046, 2.6097574011, -0.3413193965)), dot(m, vec3(-0.0041960863, -0.7034186147, 1.7076147010)));
+}
+
+// Colour of a hand by its direction, round the hue circle: left red, up yellow-green, right
+// blue, down magenta. Saturation is relative to the most vivid colour a screen can show at
+// that hue and lightness.
+vec3 tint(float angle) {
+  float turn = fract(angle / 6.2831853 + 0.25);         // 0 left, 0.25 up, 0.5 right, 0.75 down
+  float h = radians(turn < 0.5 ? mix(29.0, 264.0, 2.0 * turn) : mix(264.0, 389.0, 2.0 * turn - 1.0));
+  float low = 0.0, high = 0.4;
+  for (int i = 0; i < 9; i++) {
+    float c = 0.5 * (low + high);
+    vec3 rgb = oklch(LIGHTNESS, c, h);
+    if (all(greaterThanEqual(rgb, vec3(-1e-4))) && all(lessThanEqual(rgb, vec3(1.0001)))) low = c; else high = c;
+  }
+  vec3 rgb = clamp(oklch(LIGHTNESS, SATURATION * low, h), 0.0, 1.0);
+  return mix(12.92 * rgb, 1.055 * pow(rgb, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, rgb));
+}
+
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   // The small border leaves room for minute hands that overhang the edge clocks.
   float cell = min(iResolution.x / (GRID.x + 0.3), iResolution.y / (GRID.y + 0.3));
   vec2 g = (fragCoord - 0.5 * iResolution.xy) / cell + 0.5 * GRID;
   float px = 1.0 / cell;
 
-  float face = 1e3, hands = 1e3;
+  float face = 1e3, hands = 1e3, nearest = 0.0;
   for (int j = -1; j <= 1; j++)
   for (int i = -1; i <= 1; i++) {
     vec2 id = floor(g) + vec2(i, j);
@@ -169,13 +194,15 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 angle = texelFetch(iChannel0, ivec2(id.x, GRID.y - 1.0 - id.y), 0).xy;
 
     face = min(face, abs(length(p) - 0.46) - 0.5 * px);
-    hands = min(hands, hand(p, angle.x, MINUTE, max(MINUTE_WIDTH, 0.6 * px)));
-    hands = min(hands, hand(p, angle.y, HOUR, max(HOUR_WIDTH, 0.7 * px)));
+    float minute = hand(p, angle.x, MINUTE, max(MINUTE_WIDTH, 0.6 * px));
+    float hour = hand(p, angle.y, HOUR, max(HOUR_WIDTH, 0.7 * px));
+    if (minute < hands) { hands = minute; nearest = angle.x; }
+    if (hour < hands) { hands = hour; nearest = angle.y; }
   }
 
   vec3 col = vec3(1.0);
   col = mix(col, vec3(1.0 - FACE), clamp(0.5 - face / px, 0.0, 1.0));
-  col = mix(col, vec3(0.0), clamp(0.5 - hands / px, 0.0, 1.0));
+  if (hands < px) col = mix(col, tint(nearest), clamp(0.5 - hands / px, 0.0, 1.0));
   fragColor = vec4(col, 1.0);
 }`,
   };

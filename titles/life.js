@@ -1,7 +1,7 @@
 // Conway's Game of Life on an 80 x 20 board. Under the plain rules the word holds its shape
 // for ever, while a few corners of the D and the Os blink. The opening board looks like noise, but the same
-// rules turn it into the word. Every so often a glider flies in and breaks the word, and the
-// board starts again. Tapping or dragging switches cells on.
+// rules turn it into the word. Now and then a spaceship flies up or down between the
+// letters. Tapping or dragging switches cells on.
 (function () {
   const START = [
     "...#.......#.....#....####........#####..##......#.....###..###...##.##....##...",
@@ -70,19 +70,26 @@
   };
 
   const forms = [word, step(word)];
-  const isWord = (cells) => forms.some((form) => cells.every((c, i) => c === form[i]));
+  const visible = Array.from({ length: COLS * ROWS }, (_, i) => index(i % COLS, Math.floor(i / COLS)));
+  const isWord = (cells) => forms.some((form) => visible.every((i) => cells[i] === form[i]));
 
-  // Puts a glider just outside the top or bottom edge, heading for the letters.
-  const addGlider = (cells) => {
-    const right = Math.random() < 0.5, down = Math.random() < 0.5;
-    const x0 = right ? 2 + Math.floor(Math.random() * 50) : COLS - 5 - Math.floor(Math.random() * 50);
-    for (const [x, y] of [[1, 0], [2, 1], [0, 2], [1, 2], [2, 2]])
-      cells[index(x0 + (right ? x : 2 - x), down ? y - 4 : ROWS + 3 - y)] = 1;
+  // Lightweight spaceships: the smallest pattern that flies straight, by one row every two
+  // generations. LANES are left edges at which one passes between the letters untouched.
+  const SHIP = [[0, 1], [0, 4], [1, 0], [2, 0], [2, 4], [3, 0], [3, 1], [3, 2], [3, 3]];
+  const LANES = [19, 38, 57], FLIGHT = 56;
+  const addShip = (cells, lane, up) => {
+    const mirror = Math.random() < 0.5;
+    for (const [x, y] of SHIP) cells[index(lane + (mirror ? 4 - x : x), up ? ROWS + 1 + y : -2 - y)] = 1;
+  };
+  // Clears a ship that has left the board, before it hits the end of the hidden border.
+  const removeShip = (cells, { lane, up }) => {
+    for (let y = 0; y < EDGE - 1; y++)
+      for (let x = -2; x < 6; x++) cells[index(lane + x, up ? -EDGE + y : ROWS + 1 + y)] = 0;
   };
 
   const setup = (canvas) => {
     let cells = start.slice(), now = null, due = 0, touched = -1e9, drawn = performance.now();
-    let last = null, hover = [-1, -1], tapped = false, opening = true, calm = null, broken = null;
+    let last = null, hover = [-1, -1], tapped = false, opening = true, ships = [], launch = 0;
     const shown = new Float32Array(COLS * ROWS * 4);      // red: how far each cell is switched on
     for (let i = 0; i < COLS * ROWS; i++) shown[4 * i] = cells[index(i % COLS, Math.floor(i / COLS))];
 
@@ -121,26 +128,33 @@
       now = t;
 
       // The board waits while someone draws, and for a moment after, so shapes can be built.
-      if (tapped || last) { opening = false; calm = broken = null; touched = t; due = t + p.WAIT; tapped = false; }
+      if (tapped || last) { opening = false; touched = t; due = t + p.WAIT; tapped = false; }
       const gap = 1 / (opening ? p.OPENING : p.RATE);
-      for (let n = 0; due <= t && n < (first ? 500 : 4); n++) { cells = step(cells); due += gap; }
+      for (let n = 0; due <= t && n < (first ? 500 : 4); n++) {
+        cells = step(cells);
+        due += gap;
+        for (const ship of ships) if (++ship.age === FLIGHT) removeShip(cells, ship);
+        ships = ships.filter((ship) => ship.age < FLIGHT);
+      }
       if (due <= t) due = t + gap;
 
-      const restart = () => { cells = start.slice(); due = t + p.HOLD; opening = true; calm = broken = null; touched = -1e9; };
+      const restart = () => { cells = start.slice(); due = t + p.HOLD; opening = true; ships = []; touched = -1e9; };
       if (touched > -1e8) {
         // Left alone, a board that someone drew on starts again from the noise.
         if (t - touched > p.RESTART) {
           if (isWord(cells)) touched = -1e9;
           else restart();
         }
-      } else if (broken !== null) {
-        if (t - broken > p.CHAOS) restart();
-      } else if (calm === null) {
-        if (!first && isWord(cells)) calm = t;
-      } else if (t - calm > p.GLIDER) {
-        addGlider(cells);
-        opening = false;
-        broken = t;
+      } else if (opening) {
+        if (isWord(cells)) { opening = false; launch = t + 0.25 * p.SHIPS; }
+      } else if (t > launch) {
+        const free = LANES.filter((lane) => ships.every((ship) => ship.lane !== lane));
+        if (free.length) {
+          const ship = { lane: free[Math.floor(Math.random() * free.length)], up: Math.random() < 0.5, age: 0 };
+          addShip(cells, ship.lane, ship.up);
+          ships.push(ship);
+        }
+        launch = t + p.SHIPS * (0.6 + 0.8 * Math.random());
       }
 
       // Cells grow and shrink in real time, so drawing also shows while paused.
@@ -163,8 +177,7 @@
       OPENING: ["Opening generations per second", 5, 1, 30, 1],
       HOLD: ["Opening pause (s)", 1, 0, 5, 0.1],
       WAIT: ["Pause after a tap (s)", 0.6, 0, 3, 0.1],
-      GLIDER: ["Glider every (s)", 8, 1, 120, 1],
-      CHAOS: ["Time after glider (s)", 9, 2, 60, 1],
+      SHIPS: ["Spaceship every (s)", 20, 1, 120, 1],
       RESTART: ["Restart when idle (s)", 15, 3, 120, 1],
       FADE: ["Cell fade (s)", 0.04, 0, 0.3, 0.01],
       CELL: ["Cell size", 0.88, 0.4, 1, 0.02],

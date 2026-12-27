@@ -4,6 +4,8 @@
   const LETTER = 0.58;        // letter height
   const STRETCH = 1.2;        // horizontal stretch of the letters
   const GAP = 0.62;           // letter spacing, relative to letter height
+  const SLANT = 0.2;          // italic lean of the uprights
+  const RISE = 0.2;           // upward tilt of the bars, so side light catches them
   const CAMERA = 9;           // camera height
   const LIGHT = 3.4;          // light height
 
@@ -28,7 +30,10 @@
   const segments = [];
   let x0 = -total / 2;
   for (const [width, ...lines] of word) {
-    const place = ([x, y]) => [(x0 + x * STRETCH) * LETTER, (y - 0.5) * LETTER];
+    const place = ([x, y]) => [
+      (x0 + x * STRETCH + SLANT * (y - 0.5)) * LETTER,
+      (y - 0.5 + RISE * (x - width / 2) * STRETCH) * LETTER,
+    ];
     for (const line of lines)
       for (let i = 1; i < line.length; i++) segments.push(...place(line[i - 1]), ...place(line[i]));
     x0 += width * STRETCH + GAP;
@@ -137,6 +142,7 @@ float visible(vec2 p, float z, vec2 light, float dither) {
   if (top <= 0.0) return 1.0;
   float D = max(length(light - p), 1e-4);
   vec2 d = (light - p) / D, n = vec2(-d.y, d.x);
+  if (z == 0.0) p -= 1e-4 * d;     // floor points exactly on a wall line count as behind it
   float l = length(vec2(D, h));
   float reach = top * (D + SOFT) / (h - SOFT);
   float spread = SOFT * min(reach / D, 1.0) + 1e-3;

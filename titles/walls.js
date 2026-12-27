@@ -39,44 +39,62 @@
     x0 += width * STRETCH + GAP;
   }
 
-  // Drag the lights by their on-screen position. They start in a column on the right.
+  // The lights drift slowly and bounce off the edges of the box. A held light
+  // stays with the pointer, and carries on in its old direction when released.
   const setup = (canvas) => {
-    const lights = [[3.86, 0.32], [3.86, -0.045], [3.86, -0.41]].map(([px, py]) => ({ px, py, size: 1 }));
-    let active = null, hover = null, dx = 0, dy = 0;
+    const X = 3.91, Y = 0.41;
+    const lights = [
+      { px: 3.86, py: 0.34, vx: -0.15, vy: -0.052 },
+      { px: 3.86, py: 0, vx: -0.11, vy: 0.061 },
+      { px: 3.86, py: -0.34, vx: -0.13, vy: 0.044 },
+    ].map((l) => ({ ...l, size: 1 }));
+    let pointer = null, held = null, dx = 0, dy = 0, last = 0;
 
     const locate = (e) => {
       const r = canvas.getBoundingClientRect();
-      return [((e.clientX - r.left) / r.width - 0.5) * 8, 0.5 - (e.clientY - r.top) / r.height, 8 / r.width];
+      return { x: ((e.clientX - r.left) / r.width - 0.5) * 8, y: 0.5 - (e.clientY - r.top) / r.height, reach: Math.max(0.16, (24 * 8) / r.width) };
     };
-    const pick = (x, y, unitsPerPixel) => {
-      const near = lights.map((l) => [Math.hypot(l.px - x, l.py - y), l]).sort((a, b) => a[0] - b[0])[0];
-      return near[0] < Math.max(0.2, 24 * unitsPerPixel) ? near[1] : null;
+    const pick = (p) => {
+      if (!p) return null;
+      const [d, light] = lights.map((l) => [Math.hypot(l.px - p.x, l.py - p.y), l]).sort((a, b) => a[0] - b[0])[0];
+      return d < p.reach ? light : null;
     };
+    const clamp = (v, m) => Math.min(m, Math.max(-m, v));
     canvas.style.touchAction = "none";
     canvas.addEventListener("pointerdown", (e) => {
-      const [x, y, u] = locate(e);
-      active = pick(x, y, u);
-      if (!active) return;
-      dx = active.px - x;
-      dy = active.py - y;
+      pointer = locate(e);
+      held = pick(pointer);
+      if (!held) return;
+      dx = held.px - pointer.x;
+      dy = held.py - pointer.y;
       canvas.setPointerCapture(e.pointerId);
-      canvas.style.cursor = "grabbing";
       e.preventDefault();
     });
     canvas.addEventListener("pointermove", (e) => {
-      const [x, y, u] = locate(e);
-      if (!active) { hover = pick(x, y, u); canvas.style.cursor = hover ? "grab" : ""; return; }
-      active.px = Math.min(3.9, Math.max(-3.9, x + dx));
-      active.py = Math.min(0.32, Math.max(-0.41, y + dy));
+      pointer = locate(e);
+      if (!held) return;
+      held.px = clamp(pointer.x + dx, X);
+      held.py = clamp(pointer.y + dy, Y);
     });
-    const drop = () => { active = null; canvas.style.cursor = ""; };
+    const drop = () => { held = null; };
     canvas.addEventListener("pointerup", drop);
     canvas.addEventListener("pointercancel", drop);
-    canvas.addEventListener("pointerleave", () => { hover = null; });
+    canvas.addEventListener("pointerleave", () => { pointer = null; });
 
-    return () => {
-      // Lights swell slightly while hovered or held.
-      for (const l of lights) l.size += ((l === (active || hover) ? 1.12 : 1) - l.size) * 0.25;
+    return (t) => {
+      const dt = Math.min(t - last, 0.1);   // no jump after the tab was hidden
+      last = t;
+      const target = held || pick(pointer);
+      canvas.style.cursor = held ? "grabbing" : target ? "grab" : "";
+      for (const l of lights) {
+        if (l !== held) {
+          l.px += l.vx * dt;
+          l.py += l.vy * dt;
+          if (Math.abs(l.px) >= X) { l.px = clamp(l.px, X); l.vx = -Math.sign(l.px) * Math.abs(l.vx); }
+          if (Math.abs(l.py) >= Y) { l.py = clamp(l.py, Y); l.vy = -Math.sign(l.py) * Math.abs(l.vy); }
+        }
+        l.size += ((l === target ? 1.15 : 1) - l.size) * 0.2;
+      }
       return {
         uSegments: [4, segments],
         uLights: [2, lights.flatMap((l) => [l.px, l.py])],
@@ -220,46 +238,15 @@ vec3 display(vec3 e) {
   return mix(12.92 * e, 1.055 * pow(e, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, e));
 }
 
-float box(vec2 p, vec2 b, float r) {
-  vec2 q = abs(p) - b + r;
-  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
-}
-
 float cover(float d, float w) { return clamp(0.5 - d / w, 0.0, 1.0); }
 
-// A lit glass bulb hanging from its screw base, drawn over col. w is one pixel.
-vec3 bulb(vec3 col, vec2 q, vec3 hue, float w) {
-  const float R = 0.078;
-  float ball = length(q) - R;
-  float neck = box(q - vec2(0.0, 0.07), vec2(0.031, 0.034), 0.004);
-  float m = max(0.035 - abs(ball - neck), 0.0) / 0.035;
-  float glass = min(ball, neck) - m * m * 0.035 * 0.25;
-  float base = box(q - vec2(0.0, 0.122), vec2(0.034, 0.021), 0.006);
-  float tip = box(q - vec2(0.0, 0.147), vec2(0.017, 0.008), 0.005);
-  float all3 = min(glass, min(base, tip));
-
-  // Coloured glow, then a pale rim and a fine dark outline to lift it off the shadows.
-  col = mix(col, mix(hue, vec3(1.0), 0.25), 0.55 * exp(-max(glass, 0.0) / 0.022));
-  col = mix(col, vec3(1.0), 0.85 * cover(all3 - 0.011, w));
-  col = mix(col, vec3(0.07), cover(all3 - 0.0055, w));
-
-  // Brass screw base: a cylinder highlight with slanted threads.
-  float round_ = sqrt(max(1.0 - q.x * q.x / (0.036 * 0.036), 0.0));
-  float shine = exp(-pow((q.x + 0.012) / 0.009, 2.0));
-  float thread = 0.5 + 0.5 * cos((q.y + 0.12 * q.x - 0.122) * 6.2831853 / 0.0145);
-  vec3 metal = mix(vec3(0.33, 0.31, 0.29), vec3(0.80, 0.78, 0.74), round_) + 0.3 * shine;
-  metal *= mix(0.5, 1.0, smoothstep(0.1, 0.6, thread));
-  col = mix(col, vec3(0.16), cover(tip, w));
-  col = mix(col, min(metal, 1.0), cover(base, w));
-
-  // Glass: deep colour at the rim, a hot core, and a reflection at the upper left.
-  float depth = clamp(-glass / R, 0.0, 1.0);
-  vec3 body = mix(hue * 0.55, mix(hue, vec3(1.0), 0.10), smoothstep(0.0, 0.45, depth));
-  body = mix(body, vec3(1.0), 0.9 * exp(-dot(q, q) / (0.030 * 0.030)));
-  vec2 g = mat2(0.78, 0.62, -0.62, 0.78) * (q - vec2(-0.036, 0.034));
-  body = mix(body, vec3(1.0), 0.85 * smoothstep(1.25, 0.6, length(g / vec2(0.010, 0.021))));
-  body += 0.22 * smoothstep(0.012, 0.0, abs(length(q) - 0.064)) * smoothstep(0.3, 1.0, dot(normalize(q + 1e-5), vec2(0.6, -0.8)));
-  return mix(col, min(body, 1.0), cover(glass, w));
+// A flat coloured point inside a thin ring, on white. w is one pixel.
+vec3 point(vec3 col, vec2 q, vec3 hue, float w) {
+  float d = length(q);
+  hue = mix(hue, vec3(1.0), 0.12);
+  col = mix(col, vec3(1.0), cover(d - 0.078, w));
+  col = mix(col, hue, cover(abs(d - 0.067) - max(0.0035, 0.5 * w), w));
+  return mix(col, hue, cover(d - 0.046, w));
 }
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
@@ -282,7 +269,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   vec3 col = display(e);
 
   for (int k = 0; k < 3; k++)
-    col = bulb(col, (s - uLights[k]) / uSizes[k], vec3(k == 0, k == 1, k == 2), px / uSizes[k]);
+    col = point(col, (s - uLights[k]) / uSizes[k], vec3(k == 0, k == 1, k == 2), px / uSizes[k]);
   fragColor = vec4(col, 1.0);
 }`,
   };

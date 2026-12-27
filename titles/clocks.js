@@ -13,10 +13,16 @@
     M: [7, "0,0 1,0 3,2 5,0 6,0 6,5 5,5 5,2 3,4 1,2 1,5 0,5"],
   };
 
+  // Clocks enclosed by a diagonal stroke, as "x,y,minute,hour": they follow the stroke.
+  const FILL = {
+    N: "1,1,3,7 2,2,3,7 3,3,3,7 4,4,3,7",
+    M: "1,1,3,7 2,2,3,7 3,3,1,7 4,2,1,5 5,1,1,5",
+  };
+
   // Texel = (minute angle, hour angle) in 45 degree steps, clockwise from 12.
-  // Clocks outside the letters rest with both hands folded towards 7:30.
+  // Clocks outside the letters rest at 12 and 3, which forms a grid.
   const data = new Uint8Array(COLS * ROWS * 4);
-  for (let i = 0; i < data.length; i += 4) data.set([5, 5, 0, 255], i);
+  for (let i = 0; i < data.length; i += 4) data.set([0, 2, 0, 255], i);
 
   const heading = (a, b) =>
     (Math.round(Math.atan2(b[0] - a[0], a[1] - b[1]) / (Math.PI / 4)) + 8) % 8;
@@ -38,6 +44,10 @@
         data.set([heading(p, next), heading(p, prev), 0, 255], ((p[1] + MARGIN_Y) * COLS + x0 + p[0]) * 4);
       });
     }
+    for (const f of FILL[ch] ? FILL[ch].split(" ") : []) {
+      const [x, y, minute, hour] = f.split(",").map(Number);
+      data.set([minute, hour, 0, 255], ((y + MARGIN_Y) * COLS + x0 + x) * 4);
+    }
     x0 += width + GAP;
   }
 
@@ -58,7 +68,7 @@ float hash(vec2 p) {
 }
 
 // A minute hand and the hour hand it meets halfway together span one cell, so
-// the letters read as unbroken lines among the isolated ticks of resting clocks.
+// the letters read as unbroken lines against the broken grid of resting clocks.
 const float MINUTE = 0.58;
 const float HOUR = 0.42;
 

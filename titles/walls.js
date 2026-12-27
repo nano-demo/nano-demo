@@ -1,5 +1,7 @@
 // Upright walls, infinitely thin by default, trace NANODEMO on a white floor, seen from above. A red, a green
 // and a blue light hang over them and can be dragged. Units: the box is 8 x 2.
+// Three titles share this file: the plain lights, one where light spreads in slow pulses,
+// and one where the lights bounce off the letters.
 (function () {
   const LINES = ["NANO", "DEMO"].map((line) => [...line].map((c) => LETTERS[c]));
   const build = (p) => {
@@ -24,13 +26,54 @@
   // The lights drift slowly and bounce off the edges of the box. A held light stays
   // with the pointer. It can be thrown, and then slows down to its drift speed; let go
   // at rest, it carries on in its old direction.
-  const setup = (canvas) => {
+  // With `pulse`, each light also sends out rings of light: on a timer, when it bounces and
+  // when it is thrown. A tap on the floor sends out a white one.
+  // With `collide`, the walls stop the lights too, unless they are held.
+  const PULSES = 8, BODY = 0.085;
+
+  // Moves a light by one short step among the walls, without ever passing through one.
+  const crosses = (x0, y0, x1, y1, walls) => {
+    for (let i = 0; i < walls.length; i += 4) {
+      const bx = walls[i + 2] - walls[i], by = walls[i + 3] - walls[i + 1], rx = x1 - x0, ry = y1 - y0;
+      const det = rx * by - ry * bx, ax = walls[i] - x0, ay = walls[i + 1] - y0;
+      if (Math.abs(det) < 1e-12) continue;
+      const along = (ax * by - ay * bx) / det, u = (ax * ry - ay * rx) / det;
+      if (along >= 0 && along <= 1 && u >= -1e-6 && u <= 1 + 1e-6) return true;
+    }
+    return false;
+  };
+  const step = (l, dt, walls) => {
+    const { px, py, vx, vy } = l;
+    l.px += vx * dt;
+    l.py += vy * dt;
+    for (let pass = 0; pass < 3; pass++)
+      for (let i = 0; i < walls.length; i += 4) {
+        const bx = walls[i + 2] - walls[i], by = walls[i + 3] - walls[i + 1];
+        const ax = l.px - walls[i], ay = l.py - walls[i + 1];
+        const u = Math.min(1, Math.max(0, (ax * bx + ay * by) / (bx * bx + by * by)));
+        const nx = ax - u * bx, ny = ay - u * by, d = Math.hypot(nx, ny);
+        if (d >= BODY || d < 1e-9) continue;
+        l.px += (nx / d) * (BODY - d);
+        l.py += (ny / d) * (BODY - d);
+        const into = (l.vx * nx + l.vy * ny) / d;
+        if (into < 0) { l.vx -= (2 * into * nx) / d; l.vy -= (2 * into * ny) / d; }
+      }
+    if (!crosses(px, py, l.px, l.py, walls)) return;
+    // Wedged between walls: slide on if the way is clear, or else turn back.
+    const clear = !crosses(px, py, px + vx * dt, py + vy * dt, walls);
+    l.px = clear ? px + vx * dt : px;
+    l.py = clear ? py + vy * dt : py;
+    l.vx = clear ? vx : -vx;
+    l.vy = clear ? vy : -vy;
+  };
+
+  const makeSetup = ({ pulse = false, collide = false }) => (canvas) => {
     const X = 3.91, Y = 0.91;
     const lights = [
       { px: 3.8, py: 0.62, vx: -0.15, vy: -0.082 },
       { px: 3.8, py: 0, vx: -0.11, vy: 0.093 },
       { px: 3.8, py: -0.62, vx: -0.13, vy: 0.071 },
-    ].map((l) => ({ ...l, driftX: Math.abs(l.vx), driftY: Math.abs(l.vy), size: 1 }));
+    ].map((l) => ({ ...l, driftX: Math.abs(l.vx), driftY: Math.abs(l.vy), size: 1, turn: -1 }));
     let trail = [], thrown = null;
     let pointer = null, held = null, dx = 0, dy = 0, last = 0;
 
@@ -43,12 +86,14 @@
       const [d, light] = lights.map((l) => [Math.hypot(l.px - p.x, l.py - p.y), l]).sort((a, b) => a[0] - b[0])[0];
       return d < p.reach ? light : null;
     };
+    const pulses = [], queue = [];
+    const emit = (x, y, channel) => queue.push({ x, y, channel });
     const clamp = (v, m) => Math.min(m, Math.max(-m, v));
     canvas.style.touchAction = "none";
     canvas.addEventListener("pointerdown", (e) => {
       pointer = locate(e);
       held = pick(pointer);
-      if (!held) return;
+      if (!held) { if (pulse) emit(pointer.x, pointer.y, 3); return; }
       trail = [];
       dx = held.px - pointer.x;
       dy = held.py - pointer.y;
@@ -93,57 +138,83 @@
         const toss = speed > 0.3;
         light.vx = toss ? vx * scale || 1e-6 : Math.sign(light.vx) * light.driftX * p.SPEED;
         light.vy = toss ? vy * scale || 1e-6 : Math.sign(light.vy) * light.driftY * p.SPEED;
+        if (pulse && toss) emit(light.px, light.py, lights.indexOf(light));
         thrown = null;
       }
       const settle = 1 - Math.exp(-dt / p.THROW_TIME);
       const target = held || pick(pointer);
       canvas.style.cursor = held ? "grabbing" : target ? "grab" : "";
-      for (const l of lights) {
+      const walls = build(p);
+      lights.forEach((l, k) => {
         if (l !== held) {
-          l.vx += (Math.sign(l.vx) * l.driftX * p.SPEED - l.vx) * settle;
-          l.vy += (Math.sign(l.vy) * l.driftY * p.SPEED - l.vy) * settle;
-          l.px += l.vx * dt;
-          l.py += l.vy * dt;
-          if (Math.abs(l.px) >= X) { l.px = clamp(l.px, X); l.vx = -Math.sign(l.px) * Math.abs(l.vx); }
-          if (Math.abs(l.py) >= Y) { l.py = clamp(l.py, Y); l.vy = -Math.sign(l.py) * Math.abs(l.vy); }
+          if (collide) {
+            const speed = Math.hypot(l.vx, l.vy), change = 1 + ((Math.hypot(l.driftX, l.driftY) * p.SPEED) / speed - 1) * settle;
+            l.vx *= change;
+            l.vy *= change;
+          } else {
+            l.vx += (Math.sign(l.vx) * l.driftX * p.SPEED - l.vx) * settle;
+            l.vy += (Math.sign(l.vy) * l.driftY * p.SPEED - l.vy) * settle;
+          }
+          const steps = collide ? Math.max(1, Math.ceil((Math.hypot(l.vx, l.vy) * dt) / (0.4 * BODY))) : 1;
+          let hit = false;
+          for (let i = 0; i < steps; i++) {
+            if (collide) step(l, dt / steps, walls);
+            else { l.px += l.vx * dt; l.py += l.vy * dt; }
+            if (Math.abs(l.px) >= X) { l.px = clamp(l.px, X); l.vx = -Math.sign(l.px) * Math.abs(l.vx); hit = true; }
+            if (Math.abs(l.py) >= Y) { l.py = clamp(l.py, Y); l.vy = -Math.sign(l.py) * Math.abs(l.vy); hit = true; }
+          }
+          if (pulse && hit) emit(l.px, l.py, k);
         }
+        // The lights take turns, also after a pause in which turns were missed.
+        const turn = pulse ? Math.floor((t - 0.4) / p.EVERY - k) : -1;
+        if (turn !== l.turn && turn >= 0 && turn % 3 === 0) emit(l.px, l.py, k);
+        l.turn = turn;
         l.size += ((l === target ? 1.15 : 1) - l.size) * 0.2;
-      }
+      });
+      // The newest pulses replace the oldest.
+      for (const q of queue.splice(0)) pulses.unshift({ ...q, born: t });
+      pulses.length = Math.min(pulses.length, PULSES);
+      const rings = Array.from({ length: PULSES }, (_, i) => pulses[i])
+        .flatMap((q) => (q ? [q.x, q.y, (t - q.born) * p.LIGHTSPEED, q.channel] : [0, 0, -1, 0]));
       return {
-        uSegments: [4, build(p)],
+        ...(pulse && { uPulses: [4, rings] }),
+        uSegments: [4, walls],
         uLights: [2, lights.flatMap((l) => [l.px, l.py])],
         uSizes: [1, lights.map((l) => l.size * p.DOT)],
       };
     };
   };
 
-  TITLES.walls = {
-    label: "Lights",
-    params: {
-      WALL: ["Wall height", 0.09, 0.01, 0.4, 0.005],
-      THICKNESS: ["Wall thickness", 0, 0, 0.1, 0.002],
-      LIGHT: ["Light height", 3.4, 0.6, 10, 0.1],
-      SOFT: ["Light softness", 0.07, 0.005, 0.5, 0.005],
-      REACH: ["Light reach", 5, 1, 20, 0.25],
-      EXPOSURE: ["Exposure", 2.8, 0.5, 8, 0.1],
-      SPEED: ["Drift speed", 1, 0, 10, 0.1],
-      MAX_THROW: ["Max throw speed", 5, 0.5, 20, 0.5],
-      THROW_TIME: ["Throw slowdown (s)", 1.2, 0.1, 10, 0.1],
-      DOT: ["Dot size", 1, 0.4, 2, 0.05],
-      CAMERA: ["Camera height", 9, 2, 40, 0.5],
-      LETTER: ["Letter size", 0.68, 0.3, 1, 0.01],
-      LEADING: ["Line spacing", 0.92, 0.5, 1.3, 0.01],
-      STRETCH: ["Letter width", 1.6, 0.6, 2.4, 0.02],
-      GAP: ["Letter spacing", 1, 0.1, 2, 0.02],
-      SLANT: ["Italic slant", 0.2, -0.6, 0.6, 0.02],
-      RISE: ["Bar tilt", 0.14, -0.6, 0.6, 0.02],
-    },
-    setup,
-    frag: `
+  const PARAMS = {
+    WALL: ["Wall height", 0.09, 0.01, 0.4, 0.005],
+    THICKNESS: ["Wall thickness", 0, 0, 0.1, 0.002],
+    LIGHT: ["Light height", 3.4, 0.6, 10, 0.1],
+    SOFT: ["Light softness", 0.07, 0.005, 0.5, 0.005],
+    REACH: ["Light reach", 5, 1, 20, 0.25],
+    EXPOSURE: ["Exposure", 2.8, 0.5, 8, 0.1],
+    SPEED: ["Drift speed", 1, 0, 10, 0.1],
+    MAX_THROW: ["Max throw speed", 5, 0.5, 20, 0.5],
+    THROW_TIME: ["Throw slowdown (s)", 1.2, 0.1, 10, 0.1],
+    DOT: ["Dot size", 1, 0.4, 2, 0.05],
+    CAMERA: ["Camera height", 9, 2, 40, 0.5],
+    LETTER: ["Letter size", 0.68, 0.3, 1, 0.01],
+    LEADING: ["Line spacing", 0.92, 0.5, 1.3, 0.01],
+    STRETCH: ["Letter width", 1.6, 0.6, 2.4, 0.02],
+    GAP: ["Letter spacing", 1, 0.1, 2, 0.02],
+    SLANT: ["Italic slant", 0.2, -0.6, 0.6, 0.02],
+    RISE: ["Bar tilt", 0.14, -0.6, 0.6, 0.02],
+  };
+  // The same knobs with other defaults.
+  const tuned = (defaults) =>
+    Object.fromEntries(Object.entries(PARAMS).map(([k, [label, value, ...range]]) => [k, [label, defaults[k] ?? value, ...range]]));
+
+  const makeFrag = (pulse) => `
 const int COUNT = ${count};
 uniform vec4 uSegments[COUNT];
 uniform float uSizes[3];
 uniform vec2 uLights[3];           // plan positions, drawn where they are
+
+${pulse ? `uniform vec4 uPulses[${PULSES}];       // plan position, radius of the front, channel or 3 for white` : "#define BASE 1.0"}
 
 #define HALF (0.5 * THICKNESS)
 
@@ -248,9 +319,22 @@ vec3 shade(vec2 p, float z, vec3 normal, float dither) {
     float facing = normal.z > 0.5 ? 1.0 : max(dot(normal, normalize(toLight)), 0.0);
     if (facing <= 0.0) continue;
     float D = length(toLight.xy) / REACH;
-    e[k] = facing / (1.0 + D * D) * visible(p, z, light, dither);
+    e[k] = BASE * facing / (1.0 + D * D) * visible(p, z, light, dither);
   }
-  return e;
+${pulse ? `
+  // Light in flight: bright just behind the front, fading further back.
+  for (int k = 0; k < ${PULSES}; k++) {
+    vec4 q = uPulses[k];
+    float D = length(q.xy - p), behind = q.z - D;
+    if (behind <= 0.0 || behind > 5.0 * TAIL) continue;
+    float facing = normal.z > 0.5 ? 1.0 : max(dot(normal, normalize(vec3(q.xy - p, LIGHT - z))), 0.0);
+    if (facing <= 0.0) continue;
+    float flash = STRENGTH * smoothstep(0.0, 0.05, behind) * exp(-behind / TAIL);
+    D /= REACH;
+    flash *= facing / (1.0 + D * D) * visible(p, z, q.xy, dither);
+    e += q.w > 2.5 ? vec3(flash) : flash * vec3(equal(ivec3(0, 1, 2), ivec3(q.w + 0.5)));
+  }
+` : ""}  return e;
 }
 
 // The same for walls with thickness: march through the plan view distance field.
@@ -329,6 +413,28 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   for (int k = 0; k < 3; k++)
     col = point(col, (s - uLights[k]) / uSizes[k], k == 1 ? vec3(0.0, 0.5, 0.16) : vec3(k == 0, 0, k == 2), px / uSizes[k]);
   fragColor = vec4(col, 1.0);
-}`,
+}`;
+
+  TITLES.walls = { label: "Lights", params: PARAMS, setup: makeSetup({}), frag: makeFrag(false) };
+
+  TITLES.pulse = {
+    label: "Pulses",
+    params: {
+      LIGHTSPEED: ["Speed of light", 1.8, 0.2, 10, 0.1],
+      TAIL: ["Pulse length", 0.9, 0.05, 5, 0.05],
+      STRENGTH: ["Pulse brightness", 0.9, 0, 4, 0.05],
+      BASE: ["Steady light", 0.16, 0, 1, 0.01],
+      EVERY: ["Time between pulses (s)", 1.4, 0.2, 10, 0.1],
+      ...tuned({ LIGHT: 1.4, WALL: 0.12 }),
+    },
+    setup: makeSetup({ pulse: true }),
+    frag: makeFrag(true),
+  };
+
+  TITLES.bounce = {
+    label: "Bounce",
+    params: tuned({ LIGHT: 1.7, WALL: 0.12, SPEED: 3, THROW_TIME: 2.5 }),
+    setup: makeSetup({ collide: true }),
+    frag: makeFrag(false),
   };
 })();

@@ -9,6 +9,8 @@
 // It may also return iChannel0, a Float32Array that replaces a float texture's contents.
 // Optional `still` is the iTime at which the title waits, paused, for visitors who prefer
 // reduced motion.
+// Optional `hidden: true` leaves a title out of the dots and the random choice; it can still
+// be opened with ?title=name.
 // The page opens on a random title, or on the one named by ?title=name in the URL.
 window.TITLES = {};
 
@@ -111,7 +113,7 @@ window.startTitle = function (canvas, name, clock) {
 // Fills `heading` with a title, `nav` with one dot per title to switch between them, and
 // `controls` with play/pause and reset buttons.
 window.initTitles = function (heading, nav, controls) {
-  const names = Object.keys(TITLES);
+  const names = Object.keys(TITLES).filter((name) => !TITLES[name].hidden);
   const tuner = window.createTuner && createTuner();
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   let stop = null, current = null, paused = false, time = 0, last = null;
@@ -169,5 +171,5 @@ window.initTitles = function (heading, nav, controls) {
     nav.append(dot);
   }
   const asked = new URLSearchParams(location.search).get("title");
-  show(names.includes(asked) ? asked : names[Math.floor(Math.random() * names.length)]);
+  show(Object.hasOwn(TITLES, asked) ? asked : names[Math.floor(Math.random() * names.length)]);
 };

@@ -189,6 +189,7 @@
 
   TITLES.slots = {
     label: "Slots",
+    hidden: true,
     params: {
       WIN_CHANCE: ["Win chance", 0.2, 0, 1, 0.01],
       SPIN_TIME: ["Spin time (s)", 1.3, 0.3, 6, 0.1],

@@ -60,23 +60,19 @@
   });
 
   // Hands follow a schedule on which each makes a whole number of clockwise turns per
-  // cycle, so all of them meet at their targets. A pressed pointer inverts the wall
-  // around it. While the wall spins it is a magnet: hands near it are pulled to their
-  // targets and held there, and those further out only lag or slip. While the wall shows
-  // the text, it spins the hands near it instead. Released hands run clockwise to rejoin.
+  // cycle, so all of them meet at their targets. A pressed pointer pushes the hands around
+  // it to point away from it. Like a compass needle between two magnets, each hand points
+  // along the sum of its scheduled direction and the push, which fades with distance.
   const setup = (canvas) => {
-    const TAU = 2 * Math.PI, n = COLS * ROWS;
-    const angles = new Float32Array(n * 4);
-    const hands = [];
+    const TAU = 2 * Math.PI;
+    const angles = new Float32Array(COLS * ROWS * 4);
+    const clocks = [];
     let seed = 7;
     const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
-    for (let i = 0; i < n; i++) {
-      const a = random(), b = random();
-      for (const k of [0, 1])
-        hands.push({ out: i * 4 + k, x: (i % COLS) + 0.5, y: Math.floor(i / COLS) + 0.5, k, a, b, target: (data[i * 4 + k] * TAU) / 8, angle: 0, free: true });
-    }
+    for (let i = 0; i < COLS * ROWS; i++)
+      clocks.push({ x: (i % COLS) + 0.5, y: Math.floor(i / COLS) + 0.5, a: random(), b: random(), pushX: 0, pushY: 0 });
 
-    let magnet = { x: 0, y: 0 }, pressed = false, power = 0;
+    let magnet = { x: 0, y: 0 }, pressed = false;
     const locate = (e) => {
       const r = canvas.getBoundingClientRect();
       const cell = Math.min(r.width / (COLS + 0.3), r.height / (ROWS + 0.3));
@@ -91,56 +87,39 @@
     canvas.addEventListener("pointercancel", () => press(false));
 
     // The cycle starts mid-spin so that the text forms soon after loading.
-    let cycle = 0.7, last = 0, before = null;
-    const wrap = (a, low) => a - TAU * Math.floor((a - low) / TAU);   // into [low, low + TAU)
+    let cycle = 0.7, last = 0, drawn = null;
 
     return (t, p) => {
-      const elapsed = t - last;
+      cycle = (cycle + (t - last) / (p.SPIN + p.DWELL)) % 1;
       last = t;
-      cycle = (cycle + elapsed / (p.SPIN + p.DWELL)) % 1;
       const hold = p.DWELL / (p.SPIN + p.DWELL);
       const u = Math.min(1, Math.max(0, (cycle - hold) / (1 - hold)));
       const phase = u * u * (3 - 2 * u);
-      const advance = before === null ? 0 : wrap((phase - before) * TAU, 0) / TAU;
-      before = phase;
 
-      const dt = Math.min(elapsed, 0.1), steps = Math.max(1, Math.ceil(dt / 0.02)), h = dt / steps;
-      power += ((pressed ? 1 : 0) - power) * (1 - Math.exp(-dt / 0.08));
+      // The push builds up and fades in real time, so it also works while paused.
+      const real = performance.now(), dt = drawn === null ? 1 : (real - drawn) / 1000;
+      const ease = 1 - Math.exp(-dt / p.RESPONSE);
+      // A hand that points straight at the pointer swings round instead of flipping over.
+      // The limit, in radians, is well above the speed of the schedule.
+      const limit = 3 * TAU * dt;
+      drawn = real;
 
-      // How far the wall currently is from showing the text, 0 to 1.
-      const e = Math.min(1, Math.max(0, (Math.min(phase, 1 - phase) - 0.004) / 0.026));
-      const spinning = e * e * (3 - 2 * e);
+      clocks.forEach((clock, i) => {
+        const dx = clock.x - magnet.x, dy = clock.y - magnet.y, d = Math.hypot(dx, dy);
+        const push = pressed ? (p.PUSH * Math.exp(-((d / p.PUSH_RADIUS) ** 2))) / Math.max(d, 1e-3) : 0;
+        clock.pushX += (push * dx - clock.pushX) * ease;
+        clock.pushY += (push * -dy - clock.pushY) * ease;
 
-      for (const hand of hands) {
-        const hourTurns = 1 + Math.floor(p.HOUR_TURNS * hand.a);
-        const turns = hand.k ? hourTurns : hourTurns + 1 + Math.floor(p.EXTRA_TURNS * hand.b);
-        const scheduled = hand.target + TAU * turns * phase;
-        const d2 = ((hand.x - magnet.x) ** 2 + (hand.y - magnet.y) ** 2) / p.MAGNET_RADIUS ** 2;
-        const reach = power * Math.exp(-d2);
-        const pull = reach * spinning;
-        // The threshold keeps hands beyond the magnet radius perfectly still.
-        const spin = Math.max(0, reach - 0.3) / 0.7 * (1 - spinning) * p.SCRAMBLE * TAU * turns * 1.5 / p.SPIN;
-        if (pull > 1e-3 || spin > 0) hand.free = false;
-        else if (!hand.free) {
-          // Rejoin only from behind, so that the last step is clockwise too.
-          const gap = wrap(scheduled - hand.angle, -Math.PI / 2);
-          hand.free = gap > -1e-3 && gap < TAU * turns * advance + 1e-3;
+        const hourTurns = 1 + Math.floor(p.HOUR_TURNS * clock.a);
+        const minuteTurns = hourTurns + 1 + Math.floor(p.EXTRA_TURNS * clock.b);
+        for (const [k, turns] of [[0, minuteTurns], [1, hourTurns]]) {
+          const scheduled = (data[i * 4 + k] * TAU) / 8 + TAU * turns * phase;
+          const angle = Math.atan2(Math.sin(scheduled) + clock.pushX, Math.cos(scheduled) + clock.pushY);
+          let turn = angle - angles[i * 4 + k];
+          turn -= TAU * Math.round(turn / TAU);
+          angles[i * 4 + k] = Math.abs(turn) <= limit ? angle : angles[i * 4 + k] + Math.sign(turn) * limit;
         }
-        if (hand.free) {
-          hand.angle = scheduled;
-        } else {
-          for (let i = 0; i < steps; i++) {
-            // Behind schedule: catch up. Up to a quarter turn ahead: wait for it, unless
-            // the schedule is at rest, when the only way back is on round the clock.
-            const behind = wrap(scheduled - hand.angle, advance > 0 ? -Math.PI / 2 : -1e-3);
-            const drive = behind > 0 && dt > 0
-              ? Math.min(behind / h, (TAU * turns * advance) / dt + Math.max(p.RETURN * behind, 1)) : 0;
-            const off = wrap(hand.target - hand.angle, -Math.PI);
-            hand.angle += h * ((1 - pull) * (spin > 0 ? 0 : drive) + spin + pull * p.MAGNET_PULL * Math.max(-1, Math.min(1, off)));
-          }
-        }
-        angles[hand.out] = hand.angle = wrap(hand.angle, 0);
-      }
+      });
       return { iChannel0: angles };
     };
   };
@@ -156,10 +135,9 @@
       HOUR: ["Hour hand length", 0.42, 0.1, 1, 0.01],
       MINUTE_WIDTH: ["Minute hand width", 0.05, 0.01, 0.2, 0.005],
       HOUR_WIDTH: ["Hour hand width", 0.07, 0.01, 0.2, 0.005],
-      MAGNET_RADIUS: ["Magnet radius", 8, 1, 30, 0.5],
-      MAGNET_PULL: ["Magnet strength", 12, 1, 40, 0.5],
-      SCRAMBLE: ["Scramble speed", 1, 0.1, 5, 0.1],
-      RETURN: ["Return speed", 2, 0.2, 10, 0.1],
+      PUSH: ["Push strength", 8, 0, 40, 0.5],
+      PUSH_RADIUS: ["Push radius", 6, 1, 30, 0.5],
+      RESPONSE: ["Push response (s)", 0.15, 0.02, 1, 0.01],
       FACE: ["Clock face darkness", 0.12, 0, 1, 0.01],
     },
     setup,

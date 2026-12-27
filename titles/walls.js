@@ -35,15 +35,17 @@
   };
   const count = word.reduce((n, g) => n + g.slice(1).reduce((m, line) => m + line.length - 1, 0), 0);
 
-  // The lights drift slowly and bounce off the edges of the box. A held light
-  // stays with the pointer, and carries on in its old direction when released.
+  // The lights drift slowly and bounce off the edges of the box. A held light stays
+  // with the pointer. It can be thrown, and then slows down to its drift speed; let go
+  // at rest, it carries on in its old direction.
   const setup = (canvas) => {
     const X = 3.91, Y = 0.41;
     const lights = [
       { px: 3.86, py: 0.34, vx: -0.15, vy: -0.052 },
       { px: 3.86, py: 0, vx: -0.11, vy: 0.061 },
       { px: 3.86, py: -0.34, vx: -0.13, vy: 0.044 },
-    ].map((l) => ({ ...l, size: 1 }));
+    ].map((l) => ({ ...l, driftX: Math.abs(l.vx), driftY: Math.abs(l.vy), size: 1 }));
+    let trail = [], thrown = null;
     let pointer = null, held = null, dx = 0, dy = 0, last = 0;
 
     const locate = (e) => {
@@ -61,6 +63,7 @@
       pointer = locate(e);
       held = pick(pointer);
       if (!held) return;
+      trail = [];
       dx = held.px - pointer.x;
       dy = held.py - pointer.y;
       canvas.setPointerCapture(e.pointerId);
@@ -71,19 +74,48 @@
       if (!held) return;
       held.px = clamp(pointer.x + dx, X);
       held.py = clamp(pointer.y + dy, Y);
+      // Coalesced events keep the timing accurate when frames are slow.
+      const events = (e.getCoalescedEvents && e.getCoalescedEvents()) || [];
+      for (const c of events.length ? events : [e]) {
+        const q = locate(c);
+        trail.push({ x: q.x + dx, y: q.y + dy, t: c.timeStamp });
+      }
+      while (trail.length > 2 && e.timeStamp - trail[0].t > 100) trail.shift();
     });
-    const drop = () => { held = null; };
-    canvas.addEventListener("pointerup", drop);
-    canvas.addEventListener("pointercancel", drop);
+    // The throw is the mean velocity over about the last 100 ms, if the pointer was still
+    // moving. Slow devices send fewer events, so the time limit follows their spacing.
+    canvas.addEventListener("pointerup", (e) => {
+      if (!held) return;
+      const a = trail[0], b = trail[trail.length - 1];
+      let vx = 0, vy = 0;
+      if (trail.length > 1 && b.t > a.t && e.timeStamp - b.t < Math.max(80, (1.5 * (b.t - a.t)) / (trail.length - 1))) {
+        vx = (1000 * (b.x - a.x)) / (b.t - a.t);
+        vy = (1000 * (b.y - a.y)) / (b.t - a.t);
+      }
+      thrown = { light: held, vx, vy };
+      held = null;
+    });
+    canvas.addEventListener("pointercancel", () => { held = null; });
     canvas.addEventListener("pointerleave", () => { pointer = null; });
 
     return (t, p) => {
-      const dt = p.SPEED * Math.min(t - last, 0.1);   // no jump after the tab was hidden
+      const dt = Math.min(t - last, 0.1);   // no jump after the tab was hidden
       last = t;
+      if (thrown) {
+        const { light, vx, vy } = thrown, speed = Math.hypot(vx, vy);
+        const scale = Math.min(1, p.MAX_THROW / Math.max(speed, 1e-6));
+        const toss = speed > 0.3;
+        light.vx = toss ? vx * scale || 1e-6 : Math.sign(light.vx) * light.driftX * p.SPEED;
+        light.vy = toss ? vy * scale || 1e-6 : Math.sign(light.vy) * light.driftY * p.SPEED;
+        thrown = null;
+      }
+      const settle = 1 - Math.exp(-dt / p.THROW_TIME);
       const target = held || pick(pointer);
       canvas.style.cursor = held ? "grabbing" : target ? "grab" : "";
       for (const l of lights) {
         if (l !== held) {
+          l.vx += (Math.sign(l.vx) * l.driftX * p.SPEED - l.vx) * settle;
+          l.vy += (Math.sign(l.vy) * l.driftY * p.SPEED - l.vy) * settle;
           l.px += l.vx * dt;
           l.py += l.vy * dt;
           if (Math.abs(l.px) >= X) { l.px = clamp(l.px, X); l.vx = -Math.sign(l.px) * Math.abs(l.vx); }
@@ -109,6 +141,8 @@
       REACH: ["Light reach", 5, 1, 20, 0.25],
       EXPOSURE: ["Exposure", 2.8, 0.5, 8, 0.1],
       SPEED: ["Drift speed", 1, 0, 10, 0.1],
+      MAX_THROW: ["Max throw speed", 5, 0.5, 20, 0.5],
+      THROW_TIME: ["Throw slowdown (s)", 1.2, 0.1, 10, 0.1],
       DOT: ["Dot size", 1, 0.4, 2, 0.05],
       CAMERA: ["Camera height", 9, 2, 40, 0.5],
       LETTER: ["Letter size", 0.58, 0.3, 0.8, 0.01],

@@ -1,21 +1,19 @@
 // Shadertoy-style title runner. Each titles/*.js file adds an entry to TITLES:
-//   TITLES.name = { frag, channel0? }
+//   TITLES.name = { label, frag, channel0? }
 // `frag` defines mainImage(out vec4, in vec2) and may use iTime, iResolution, iMouse, iChannel0.
 // `channel0` is optional RGBA8 texture data: { width, height, data }.
 // `setup(canvas)` is optional, for interaction. It returns update(iTime), called every frame,
 // which returns uniforms as { name: [components, flatArray] }; declare them in `frag`.
 // Optional `still` is the iTime shown to visitors who prefer reduced motion.
-// Append ?title=name to the URL to force a specific title.
+// The page opens on a random title, or on the one named by ?title=name in the URL.
 window.TITLES = {};
 
-window.startTitle = function (canvas) {
-  const names = Object.keys(TITLES);
-  const forced = new URLSearchParams(location.search).get("title");
-  const name = names.includes(forced) ? forced : names[Math.floor(Math.random() * names.length)];
+// Runs a title on a fresh canvas. Returns a function that stops it, or null without WebGL2.
+window.startTitle = function (canvas, name) {
   const title = TITLES[name];
 
   const gl = canvas.getContext("webgl2", { antialias: false });
-  if (!gl) return false;
+  if (!gl) return null;
 
   const compile = (type, src) => {
     const s = gl.createShader(type);
@@ -45,7 +43,7 @@ window.startTitle = function (canvas) {
       outColor = vec4(c.rgb, 1.0);
     }`));
   gl.linkProgram(prog);
-  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return false;
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return null;
   gl.useProgram(prog);
 
   if (title.channel0) {
@@ -68,7 +66,9 @@ window.startTitle = function (canvas) {
   const update = title.setup ? title.setup(canvas) : () => ({});
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   const start = performance.now();
+  let running = true;
   const frame = (now) => {
+    if (!running) return;
     const dpr = Math.min(devicePixelRatio, 2);
     const w = Math.round(canvas.clientWidth * dpr);
     const h = Math.round(canvas.clientHeight * dpr);
@@ -83,5 +83,37 @@ window.startTitle = function (canvas) {
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
-  return true;
+  return () => {
+    running = false;
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+  };
+};
+
+// Fills `heading` with a title and `nav` with one dot per title to switch between them.
+window.initTitles = function (heading, nav) {
+  const names = Object.keys(TITLES);
+  let stop = null;
+
+  const show = (name) => {
+    if (stop) stop();
+    const canvas = document.createElement("canvas");
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", heading.dataset.text);
+    heading.replaceChildren(canvas);
+    stop = startTitle(canvas, name);
+    if (!stop) { heading.textContent = heading.dataset.text; nav.hidden = true; return; }
+    for (const dot of nav.children) dot.setAttribute("aria-pressed", dot.dataset.name === name);
+  };
+
+  for (const name of names) {
+    const dot = document.createElement("button");
+    dot.type = "button";
+    dot.dataset.name = name;
+    dot.title = TITLES[name].label;
+    dot.setAttribute("aria-label", TITLES[name].label);
+    dot.addEventListener("click", () => { if (dot.getAttribute("aria-pressed") !== "true") show(name); });
+    nav.append(dot);
+  }
+  const asked = new URLSearchParams(location.search).get("title");
+  show(names.includes(asked) ? asked : names[Math.floor(Math.random() * names.length)]);
 };

@@ -41,8 +41,8 @@
 
   // Drag the lights by their on-screen position. They start in a column on the right.
   const setup = (canvas) => {
-    const lights = [[3.9, 0.39], [3.9, 0], [3.9, -0.42]].map(([px, py]) => ({ px, py }));
-    let active = null, dx = 0, dy = 0;
+    const lights = [[3.88, 0.35], [3.88, -0.03], [3.88, -0.41]].map(([px, py]) => ({ px, py, size: 1 }));
+    let active = null, hover = null, dx = 0, dy = 0;
 
     const locate = (e) => {
       const r = canvas.getBoundingClientRect();
@@ -65,25 +65,33 @@
     });
     canvas.addEventListener("pointermove", (e) => {
       const [x, y, u] = locate(e);
-      if (!active) { canvas.style.cursor = pick(x, y, u) ? "grab" : ""; return; }
+      if (!active) { hover = pick(x, y, u); canvas.style.cursor = hover ? "grab" : ""; return; }
       active.px = Math.min(3.9, Math.max(-3.9, x + dx));
-      active.py = Math.min(0.42, Math.max(-0.42, y + dy));
+      active.py = Math.min(0.36, Math.max(-0.41, y + dy));
     });
     const drop = () => { active = null; canvas.style.cursor = ""; };
     canvas.addEventListener("pointerup", drop);
     canvas.addEventListener("pointercancel", drop);
+    canvas.addEventListener("pointerleave", () => { hover = null; });
 
-    return () => ({
-      uSegments: [4, segments],
-      uLights: [2, lights.flatMap((l) => [l.px, l.py])],
-    });
+    return () => {
+      // Lights swell slightly while hovered or held.
+      for (const l of lights) l.size += ((l === (active || hover) ? 1.12 : 1) - l.size) * 0.25;
+      return {
+        uSegments: [4, segments],
+        uLights: [2, lights.flatMap((l) => [l.px, l.py])],
+        uSizes: [1, lights.map((l) => l.size)],
+      };
+    };
   };
 
   TITLES.walls = {
+    label: "Lights",
     setup,
     frag: `
 const int COUNT = ${segments.length / 4};
 uniform vec4 uSegments[COUNT];
+uniform float uSizes[3];
 uniform vec2 uLights[3];           // plan positions, drawn where they are
 
 const float CAMERA = ${CAMERA.toFixed(2)};
@@ -212,6 +220,11 @@ vec3 display(vec3 e) {
   return mix(12.92 * e, 1.055 * pow(e, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, e));
 }
 
+float box(vec2 p, vec2 b, float r) {
+  vec2 q = abs(p) - b + r;
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   float px = 1.0 / iResolution.y;
   vec2 s = (fragCoord - 0.5 * iResolution.xy) * px;
@@ -231,12 +244,18 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   }
   vec3 col = display(e);
 
-  // The bulbs.
+  // The lamps: a coloured disc in a black ring, with a ridged grab bar on top.
   for (int k = 0; k < 3; k++) {
     vec3 hue = vec3(k == 0, k == 1, k == 2);
-    float d = length(s - uLights[k]);
-    col = mix(col, vec3(1.0), clamp((0.062 - d) / px + 0.5, 0.0, 1.0));
-    col = mix(col, mix(hue, vec3(1.0), 0.12), clamp((0.048 - d) / px + 0.5, 0.0, 1.0));
+    vec2 q = (s - uLights[k]) / uSizes[k];
+    float w = px / uSizes[k];
+    vec2 g = q - vec2(0.0, 0.094);
+    float body = min(length(q) - 0.072, box(g, vec2(0.046, 0.024), 0.012));
+    float ridges = box(vec2(abs(abs(g.x) - 0.01) - 0.01, g.y), vec2(0.0035, 0.011), 0.002);
+    col = mix(col, vec3(1.0), clamp((0.009 - body) / w + 0.5, 0.0, 1.0));
+    col = mix(col, vec3(0.0), clamp(0.5 - body / w, 0.0, 1.0));
+    col = mix(col, vec3(1.0), clamp(0.5 - ridges / w, 0.0, 1.0));
+    col = mix(col, mix(hue, vec3(1.0), 0.12), clamp((0.053 - length(q)) / w + 0.5, 0.0, 1.0));
   }
   fragColor = vec4(col, 1.0);
 }`,

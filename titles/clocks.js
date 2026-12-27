@@ -42,6 +42,7 @@
   }
 
   TITLES.clocks = {
+    label: "Clocks",
     channel0: { width: COLS, height: ROWS, data },
     still: 6,
     frag: `

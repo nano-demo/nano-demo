@@ -25,19 +25,25 @@
       background: #fff;
     }
     h1 { margin: 0 0 1.25rem; font-size: 3rem; font-weight: 400; line-height: 1.2; }
-    #title { display: block; width: min(92vw, 1200px); aspect-ratio: 8 / 1; }
+    h1 canvas { display: block; width: min(92vw, 1200px); aspect-ratio: 8 / 1; }
     p { margin: 0; font-size: 1.375rem; }
+    nav { display: flex; margin-top: 1rem; }
+    nav[hidden] { display: none; }
+    nav button { width: 32px; height: 44px; padding: 0; border: 0; background: none; cursor: pointer; }
+    nav button::before { content: ""; display: block; width: 10px; height: 10px; margin: auto; box-sizing: border-box; border: 1.5px solid #000; border-radius: 50%; }
+    nav button:hover::before { background: #bbb; }
+    nav button[aria-pressed="true"]::before { background: #000; }
   </style>
 </head>
 <body>
-  <h1><canvas id="title" role="img" aria-label="NanoDemo"></canvas></h1>
+  <h1 id="title" data-text="NanoDemo">NanoDemo</h1>
   <p>website coming soon (tm)</p>
+  <nav id="titles" aria-label="Title style"></nav>
   <script src="titles/runner.js"></script>
   <script src="titles/clocks.js"></script>
   <script src="titles/walls.js"></script>
   <script>
-    const canvas = document.getElementById("title");
-    if (!startTitle(canvas)) canvas.replaceWith("NanoDemo");
+    initTitles(document.getElementById("title"), document.getElementById("titles"));
   </script>
 </body>
 </html>

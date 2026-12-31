@@ -348,7 +348,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
       FIRST: ["First hue", 0.97, 0, 1, 0.01],
       HUES: ["Hue range", 0.79, -1, 3, 0.01],
       RIM: ["Glass edge", 0.037, 0, 0.06, 0.001],
-      ...tuned({ WALL: 0.225, SOFT: 0.12, EXPOSURE: 2.7, THROW_TIME: 1.8, DOT: 1.3 }),
+      ...tuned({ WALL: 0.225, SOFT: 0.12, EXPOSURE: 2.7, THROW_TIME: 1.8, DOT: 1.4, SLANT: 0.04, RISE: -0.16 }),
     },
     setup,
     frag: `

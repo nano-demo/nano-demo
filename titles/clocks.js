@@ -60,11 +60,10 @@
   });
 
   // Hands follow a schedule on which each makes a whole number of clockwise turns per
-  // cycle, so all of them meet at their targets. A pressed pointer pushes the hands around
-  // it to point away from it. Like a compass needle between two magnets, each hand points
-  // along the sum of its scheduled direction and the push, which fades with distance.
-  // The push lingers where the pointer has been, so dragging draws on the wall: it stays for
-  // HOLD seconds, then dies away with time constant RELAX.
+  // cycle, so all of them meet at their targets. The wall can also be stroked like fur: hands
+  // near the pointer are combed along its path, and a press without a drag parts them. Each
+  // clock keeps a comb vector, whose length from 0 to 1 is how far its hands leave the
+  // schedule for the vector's direction. It dies away steadily with time constant SETTLE.
   const setup = (canvas) => {
     const TAU = 2 * Math.PI;
     const angles = new Float32Array(COLS * ROWS * 4);
@@ -72,19 +71,27 @@
     let seed = 7;
     const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
     for (let i = 0; i < COLS * ROWS; i++)
-      clocks.push({ x: (i % COLS) + 0.5, y: Math.floor(i / COLS) + 0.5, a: random(), b: random(), pushX: 0, pushY: 0, held: 0 });
+      clocks.push({ x: (i % COLS) + 0.5, y: Math.floor(i / COLS) + 0.5, a: random(), b: random(), combX: 0, combY: 0, leanX: 0, leanY: 0 });
 
-    let magnet = { x: 0, y: 0 }, from = magnet, pressed = false;
+    // Pointer positions in clocks since the last frame; the first is where that frame ended.
+    let trail = [], pressed = false, start = null;
     const locate = (e) => {
       const r = canvas.getBoundingClientRect();
       const cell = Math.min(r.width / (COLS + 0.3), r.height / (ROWS + 0.3));
-      magnet = { x: (e.clientX - r.left - r.width / 2) / cell + COLS / 2, y: (e.clientY - r.top - r.height / 2) / cell + ROWS / 2 };
+      return { x: (e.clientX - r.left - r.width / 2) / cell + COLS / 2, y: (e.clientY - r.top - r.height / 2) / cell + ROWS / 2 };
     };
     const press = (on) => { pressed = on; canvas.style.cursor = on ? "grabbing" : "grab"; };
     press(false);
     canvas.style.touchAction = "none";
-    canvas.addEventListener("pointerdown", (e) => { locate(e); from = magnet; press(true); canvas.setPointerCapture(e.pointerId); e.preventDefault(); });
-    canvas.addEventListener("pointermove", (e) => { if (pressed) locate(e); });
+    canvas.addEventListener("pointerdown", (e) => { start = locate(e); trail = [start]; press(true); canvas.setPointerCapture(e.pointerId); e.preventDefault(); });
+    canvas.addEventListener("pointermove", (e) => {
+      if (!pressed) return;
+      const at = locate(e);
+      // Until the pointer has clearly moved, this is a press and has no direction.
+      if (start && Math.hypot(at.x - start.x, at.y - start.y) < 0.4) return;
+      start = null;
+      trail.push(at);
+    });
     canvas.addEventListener("pointerup", () => press(false));
     canvas.addEventListener("pointercancel", () => press(false));
 
@@ -98,44 +105,61 @@
       const u = Math.min(1, Math.max(0, (cycle - hold) / (1 - hold)));
       const phase = u * u * (3 - 2 * u);
 
-      // The push builds up and fades in real time, so it also works while paused.
+      // Strokes and relaxation run in real time, so they also work while paused.
       const real = performance.now(), dt = drawn === null ? 1 : (real - drawn) / 1000;
-      const relax = 1 - Math.exp(-dt / p.RELAX);
-      // A fast drag covers several clocks per frame, so its path is followed in short steps.
-      const steps = Math.min(16, Math.ceil(Math.hypot(magnet.x - from.x, magnet.y - from.y) / (0.4 * p.PUSH_RADIUS)) || 1);
-      const path = pressed ? Array.from({ length: steps }, (_, n) => {
-        const f = (n + 1) / steps;
-        return { x: from.x + (magnet.x - from.x) * f, y: from.y + (magnet.y - from.y) * f };
-      }) : [];
-      from = magnet;
       // A hand that points straight at the pointer swings round instead of flipping over.
       // The limit, in radians, is well above the speed of the schedule.
       const limit = 3 * TAU * dt;
       drawn = real;
 
+      const ease = 1 - Math.exp(-dt / p.LAG), relax = Math.exp(-dt / p.SETTLE);
+      const most = p.STROKE / (1 + p.STROKE);
+
+      // Short steps along the pointer's path. Combing depends on the distance stroked, so a
+      // quick flick works as well as a slow drag.
+      const strokes = [];
+      for (let i = 1; i < trail.length; i++) {
+        const a = trail[i - 1], b = trail[i], length = Math.hypot(b.x - a.x, b.y - a.y);
+        const n = Math.ceil(length / (0.4 * p.STROKE_RADIUS));
+        for (let k = 0; k < n; k++)
+          strokes.push({
+            x: a.x + ((b.x - a.x) * (k + 0.5)) / n, y: a.y + ((b.y - a.y) * (k + 0.5)) / n,
+            toX: (most * (b.x - a.x)) / length, toY: (-most * (b.y - a.y)) / length, grip: length / n / p.GRIP,
+          });
+      }
+      trail = trail.slice(-1);
+      // A hand combed to exactly the opposite of its place in the text would wait and then flip
+      // back. While the text rests, such hands are combed slightly less far, so they swing back.
+      const widest = Math.PI - 0.45 * Math.max(0, 1 - 20 * Math.min(u, 1 - u));
+      const parting = pressed && start;
+
       clocks.forEach((clock, i) => {
-        clock.held -= dt;
-        for (const at of path) {
-          const dx = clock.x - at.x, dy = clock.y - at.y, d = Math.max(Math.hypot(dx, dy), 1e-3);
-          const near = Math.exp(-((d / p.PUSH_RADIUS) ** 2)), push = (p.PUSH * near) / d;
-          // A stronger push takes over at once. A weaker one hardly disturbs what was drawn,
-          // unless the pointer is close.
-          const stronger = p.PUSH * near >= Math.hypot(clock.pushX, clock.pushY);
-          const ease = 1 - Math.exp((-dt / steps / p.RESPONSE) * (stronger ? 1 : near * near));
-          clock.pushX += (push * dx - clock.pushX) * ease;
-          clock.pushY += (push * -dy - clock.pushY) * ease;
-          if (near > 0.1) clock.held = p.HOLD;
+        clock.combX *= relax;
+        clock.combY *= relax;
+        for (const s of strokes) {
+          const near = Math.exp(-((clock.x - s.x) ** 2 + (clock.y - s.y) ** 2) / p.STROKE_RADIUS ** 2);
+          const take = 1 - Math.exp(-near * s.grip);
+          clock.combX += (s.toX - clock.combX) * take;
+          clock.combY += (s.toY - clock.combY) * take;
         }
-        if (clock.held <= 0) {
-          clock.pushX -= clock.pushX * relax;
-          clock.pushY -= clock.pushY * relax;
+        if (parting) {
+          const dx = clock.x - start.x, dy = clock.y - start.y, d = Math.max(Math.hypot(dx, dy), 1e-3);
+          const near = Math.exp(-((d / p.STROKE_RADIUS) ** 2)), take = 1 - Math.exp((-near * dt) / 0.1);
+          clock.combX += ((most * near * dx) / d - clock.combX) * take;
+          clock.combY += ((-most * near * dy) / d - clock.combY) * take;
         }
+        clock.leanX += (clock.combX - clock.leanX) * ease;
+        clock.leanY += (clock.combY - clock.leanY) * ease;
+        const lean = Math.hypot(clock.leanX, clock.leanY), toward = Math.atan2(clock.leanX, clock.leanY);
 
         const hourTurns = 1 + Math.floor(p.HOUR_TURNS * clock.a);
         const minuteTurns = hourTurns + 1 + Math.floor(p.EXTRA_TURNS * clock.b);
         for (const [k, turns] of [[0, minuteTurns], [1, hourTurns]]) {
           const scheduled = (data[i * 4 + k] * TAU) / 8 + TAU * turns * phase;
-          const angle = Math.atan2(Math.sin(scheduled) + clock.pushX, Math.cos(scheduled) + clock.pushY);
+          let away = toward - scheduled;
+          away -= TAU * Math.round((away + 0.1) / TAU);
+          away = Math.min(widest, Math.max(-widest, away));
+          const angle = scheduled + Math.atan2(lean * Math.sin(away), 1 - lean + lean * Math.cos(away));
           let turn = angle - angles[i * 4 + k];
           turn -= TAU * Math.round(turn / TAU);
           angles[i * 4 + k] = Math.abs(turn) <= limit ? angle : angles[i * 4 + k] + Math.sign(turn) * limit;
@@ -156,11 +180,11 @@
       HOUR: ["Hour hand length", 0.59, 0.1, 1, 0.01],
       MINUTE_WIDTH: ["Minute hand width", 0.06, 0.01, 0.2, 0.005],
       HOUR_WIDTH: ["Hour hand width", 0.085, 0.01, 0.2, 0.005],
-      PUSH: ["Push strength", 5.5, 0, 40, 0.5],
-      PUSH_RADIUS: ["Push radius", 7.5, 1, 30, 0.5],
-      RESPONSE: ["Push response (s)", 0.42, 0.02, 1, 0.01],
-      HOLD: ["Drawing stays (s)", 2, 0, 30, 0.25],
-      RELAX: ["Drawing relaxes (s)", 1.5, 0.05, 15, 0.05],
+      STROKE: ["Stroke strength", 15, 0, 40, 0.5],
+      STROKE_RADIUS: ["Stroke radius", 3.5, 0.5, 30, 0.5],
+      GRIP: ["Stroke distance to comb", 1, 0.2, 20, 0.1],
+      LAG: ["Hand lag (s)", 0.2, 0.02, 1, 0.01],
+      SETTLE: ["Relax time (s)", 5, 0.1, 30, 0.1],
       SATURATION: ["Colour saturation", 0.9, 0, 1, 0.01],
       LIGHTNESS: ["Colour lightness", 0.6, 0, 1, 0.01],
       FACE: ["Clock face darkness", 0.16, 0, 1, 0.01],
